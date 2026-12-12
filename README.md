@@ -1,11 +1,16 @@
-<div align="center">
+# Vexora Studio (`com.vexora.studio`)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Professional multi-track Android video editor built with **Kotlin**, **Jetpack Compose**, **AndroidX Media3 (ExoPlayer + Transformer + Effects)**, and **Firebase**.
 
-  <h1>Built with AI Studio</h2>
+## Download Android APK
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+When pushed to GitHub, the **Build Vexora Studio APK** workflow (`.github/workflows/build-apk.yml`) automatically runs unit tests, builds the APK, and attaches it in two places:
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. **GitHub Releases** (Direct Download): Open the **Releases** tab on the repository page and download `Vexora-Studio-v1.0-android.apk`.
+2. **GitHub Actions Artifacts**: Open **Actions -> Build Vexora Studio APK -> Artifacts -> `Vexora-Studio-APK`**.
 
-</div>
+## Minimum Requirements
+
+- **Android Version**: Android 7.0+ (API 24 to API 36)
+- **RAM**: 3 GB+ recommended (480p Proxy Preview built in for smooth low-RAM editing)
+- **Local Build**: `./gradlew :app:testDebugUnitTest :app:assembleDebug`

@@ -1,0 +1,6 @@
+{
+  "name": "Vexora Studio",
+  "description": "Professional multi-track mobile video editor with VFX, LUT color grading, typography, audio studio, and high-resolution export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

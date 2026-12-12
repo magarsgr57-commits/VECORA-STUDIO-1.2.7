@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Vexora Studio user profile, preferences, and server-managed membership tier.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "username": { "type": "string", "description": "Display username." },
+        "vexoraHandle": { "type": "string", "description": "Unique Vexora handle ID (e.g. Vexora_001)." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "membershipTier": { "type": "string", "enum": ["FREE", "PRO", "PRO_MAX"], "description": "Server-validated membership tier." },
+        "language": { "type": "string", "enum": ["EN", "NE"], "description": "Preferred app language." },
+        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT"], "description": "Preferred UI theme mode." },
+        "defaultExportQuality": { "type": "string", "enum": ["480p", "720p", "1080p", "2K", "4K", "8K"], "description": "Default export resolution." },
+        "defaultFps": { "type": "integer", "description": "Default export frame rate (15 to 90 FPS)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of profile creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "username", "vexoraHandle", "membershipTier", "language", "themeMode", "defaultExportQuality", "defaultFps", "createdAt", "updatedAt"]
+    },
+    "VideoProjectRecord": {
+      "title": "VideoProjectRecord",
+      "description": "Cloud-synced project metadata for Vexora Studio timelines.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "durationMs": { "type": "integer" },
+        "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "1:1", "4:5"] },
+        "clipCount": { "type": "integer" },
+        "thumbnailUri": { "type": "string" },
+        "timelineSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "durationMs", "aspectRatio", "clipCount", "createdAt", "updatedAt"]
+    },
+    "FavoriteAsset": {
+      "title": "FavoriteAsset",
+      "description": "Saved favorite LUT, filter, VFX, transition, or custom text preset.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["LUT", "FILTER", "VFX", "TEXT_PRESET", "TRANSITION"] },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "configJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemType", "itemId", "itemName", "createdAt", "updatedAt"]
+    },
+    "ExportRecord": {
+      "title": "ExportRecord",
+      "description": "Record of a video export job.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectTitle": { "type": "string" },
+        "resolution": { "type": "string", "enum": ["480p", "720p", "1080p", "2K", "4K", "8K"] },
+        "fps": { "type": "integer" },
+        "format": { "type": "string", "enum": ["MP4", "MOV"] },
+        "codec": { "type": "string", "enum": ["H264", "H265"] },
+        "fileSizeBytes": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "outputUri": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "FAILED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectTitle", "resolution", "fps", "format", "codec", "fileSizeBytes", "durationMs", "outputUri", "status", "createdAt", "updatedAt"]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Google Play Billing purchase token submitted for backend verification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "purchaseToken": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING_VERIFICATION", "VERIFIED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "orderId", "purchaseToken", "verificationStatus", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and server-managed membership status."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/VideoProjectRecord" },
+      "description": "User's synced video editing projects."
+    },
+    "/users/{userId}/favorites/{favoriteId}": {
+      "schema": { "$ref": "#/entities/FavoriteAsset" },
+      "description": "User's favorited effects, LUTs, filters, and custom presets."
+    },
+    "/users/{userId}/exports/{exportId}": {
+      "schema": { "$ref": "#/entities/ExportRecord" },
+      "description": "User's video export history."
+    },
+    "/users/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseRecord" },
+      "description": "Submitted Play Billing purchase tokens awaiting backend verification."
+    }
+  }
+}

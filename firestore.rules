@@ -1,0 +1,239 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 50 &&
+             data.vexoraHandle is string && data.vexoraHandle.size() >= 3 && data.vexoraHandle.size() <= 32 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.membershipTier in ['FREE', 'PRO', 'PRO_MAX'] &&
+             data.language in ['EN', 'NE'] &&
+             data.themeMode in ['DARK', 'LIGHT'] &&
+             data.defaultExportQuality in ['480p', '720p', '1080p', '2K', '4K', '8K'] &&
+             data.defaultFps is int && data.defaultFps >= 15 && data.defaultFps <= 90 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProject(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
+             data.aspectRatio in ['9:16', '16:9', '1:1', '4:5'] &&
+             data.clipCount is int && data.clipCount >= 0 && data.clipCount <= 500 &&
+             (!('thumbnailUri' in data) || (data.thumbnailUri is string && data.thumbnailUri.size() <= 500)) &&
+             (!('timelineSummary' in data) || (data.timelineSummary is string && data.timelineSummary.size() <= 2000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFavorite(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.itemType in ['LUT', 'FILTER', 'VFX', 'TEXT_PRESET', 'TRANSITION'] &&
+             data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 80 &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+             (!('configJson' in data) || (data.configJson is string && data.configJson.size() <= 2000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExport(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 100 &&
+             data.resolution in ['480p', '720p', '1080p', '2K', '4K', '8K'] &&
+             data.fps is int && data.fps >= 15 && data.fps <= 90 &&
+             data.format in ['MP4', 'MOV'] &&
+             data.codec in ['H264', 'H265'] &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             data.outputUri is string && data.outputUri.size() >= 1 && data.outputUri.size() <= 500 &&
+             data.status in ['COMPLETED', 'FAILED', 'CANCELLED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPurchase(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.productId in [
+               'vexora_pro_monthly',
+               'vexora_pro_yearly',
+               'vexora_pro_lifetime',
+               'vexora_promax_monthly',
+               'vexora_promax_yearly'
+             ] &&
+             data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+             data.purchaseToken is string && data.purchaseToken.size() >= 10 && data.purchaseToken.size() <= 500 &&
+             data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'REJECTED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      // Clients can only initialize their profile at FREE tier (cannot self-grant PRO or PRO_MAX)
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'username', 'vexoraHandle', 'membershipTier',
+                         'language', 'themeMode', 'defaultExportQuality', 'defaultFps',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'username', 'vexoraHandle', 'photoUrl', 'membershipTier',
+                         'language', 'themeMode', 'defaultExportQuality', 'defaultFps',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().membershipTier == 'FREE' &&
+                       isValidUserProfile(incoming(), userId);
+
+      // Clients cannot mutate membershipTier, userId, or createdAt
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().membershipTier == existing().membershipTier &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'username', 'vexoraHandle', 'photoUrl', 'language',
+                         'themeMode', 'defaultExportQuality', 'defaultFps', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'durationMs', 'aspectRatio', 'clipCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'durationMs', 'aspectRatio', 'clipCount',
+                           'thumbnailUri', 'timelineSummary', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidProject(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         isValidProject(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'durationMs', 'aspectRatio', 'clipCount',
+                           'thumbnailUri', 'timelineSummary', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(projectId);
+      }
+
+      match /favorites/{favoriteId} {
+        allow get: if isOwner(userId) && isValidId(favoriteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(favoriteId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'itemType', 'itemId', 'itemName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'itemType', 'itemId', 'itemName', 'configJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidFavorite(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(favoriteId) &&
+                         isValidFavorite(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'itemName', 'configJson', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(favoriteId);
+      }
+
+      match /exports/{exportId} {
+        allow get: if isOwner(userId) && isValidId(exportId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(exportId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'projectTitle', 'resolution', 'fps', 'format',
+                           'codec', 'fileSizeBytes', 'durationMs', 'outputUri', 'status',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'projectTitle', 'resolution', 'fps', 'format',
+                           'codec', 'fileSizeBytes', 'durationMs', 'outputUri', 'status',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExport(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(exportId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isOwner(userId) && isValidId(purchaseId);
+        allow list: if isOwner(userId);
+
+        // Clients can only submit Play Billing tokens in PENDING_VERIFICATION state;
+        // only a trusted backend / Admin SDK can mark VERIFIED.
+        allow create: if isOwner(userId) &&
+                         isValidId(purchaseId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'productId', 'orderId', 'purchaseToken',
+                           'verificationStatus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'productId', 'orderId', 'purchaseToken',
+                           'verificationStatus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().verificationStatus == 'PENDING_VERIFICATION' &&
+                         isValidPurchase(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}
