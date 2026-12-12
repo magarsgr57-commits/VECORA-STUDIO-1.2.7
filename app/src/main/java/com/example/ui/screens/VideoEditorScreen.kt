@@ -87,15 +87,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -122,6 +120,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.data.i18n.AppStrings
 import com.example.engine.Media3EffectsBuilder
+import com.example.engine.VfxRendererEngine
 import com.example.model.AspectRatioOption
 import com.example.model.EffectCatalogs
 import com.example.model.MembershipTier
@@ -146,8 +145,6 @@ import com.example.ui.theme.VexoraPurpleBright
 import com.example.viewmodel.EditorToolTab
 import com.example.viewmodel.StudioViewModel
 import kotlinx.coroutines.delay
-import kotlin.math.cos
-import kotlin.math.sin
 
 private data class DockTool(
   val tab: EditorToolTab,
@@ -516,35 +513,63 @@ fun VideoEditorScreen(
             val previewColorFilter = remember(project.colorGrade, beforeAfterSplit) {
               if (beforeAfterSplit) null else buildComposeColorFilter(project)
             }
-            if (activeClip.isImage) {
-              AsyncImage(
-                model = activeClip.uriString,
-                contentDescription = activeClip.displayName,
-                contentScale = ContentScale.Crop,
-                colorFilter = previewColorFilter,
-                modifier = Modifier
-                  .fillMaxSize()
-                  .graphicsLayer {
-                    rotationZ = activeClip.rotationDegrees
-                  }
-              )
-            } else {
-              AndroidView(
-                factory = { ctx ->
-                  PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setKeepContentOnPlayerReset(true)
-                    setShutterBackgroundColor(android.graphics.Color.parseColor("#0E0E18"))
-                    layoutParams = FrameLayout.LayoutParams(
-                      ViewGroup.LayoutParams.MATCH_PARENT,
-                      ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                  }
-                },
-                modifier = Modifier.fillMaxSize()
-              )
+            val camTransition = rememberInfiniteTransition(label = "vfx_camera_motion")
+            val camPhase by camTransition.animateFloat(
+              initialValue = 0f,
+              targetValue = 1f,
+              animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+              label = "vfx_camera_phase"
+            )
+            val camTransform = VfxRendererEngine.computeCameraTransform(
+              vfxLayers = project.vfxLayers,
+              playheadMs = playheadMs,
+              isPlaying = isPlaying,
+              phase = camPhase,
+              beforeAfterSplit = beforeAfterSplit,
+              hasClips = project.clips.isNotEmpty()
+            )
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .graphicsLayer {
+                  translationX = camTransform.translationX
+                  translationY = camTransform.translationY
+                  scaleX = camTransform.scale
+                  scaleY = camTransform.scale
+                  rotationZ = camTransform.rotationZ
+                }
+            ) {
+              if (activeClip.isImage) {
+                AsyncImage(
+                  model = activeClip.uriString,
+                  contentDescription = activeClip.displayName,
+                  contentScale = ContentScale.Crop,
+                  colorFilter = previewColorFilter,
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                      rotationZ = activeClip.rotationDegrees
+                    }
+                )
+              } else {
+                AndroidView(
+                  factory = { ctx ->
+                    PlayerView(ctx).apply {
+                      player = exoPlayer
+                      useController = false
+                      resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                      setKeepContentOnPlayerReset(true)
+                      setShutterBackgroundColor(android.graphics.Color.parseColor("#0E0E18"))
+                      layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                      )
+                    }
+                  },
+                  modifier = Modifier.fillMaxSize()
+                )
+              }
             }
 
             if (playerErrorText != null) {
@@ -585,16 +610,18 @@ fun VideoEditorScreen(
               )
             }
 
-            // Live VFX Canvas Overlay
+            // Live VFX Canvas Overlay (time-synced & clipped cleanly to viewport)
             LiveVfxOverlayCanvas(
               vfxLayers = project.vfxLayers,
               playheadMs = playheadMs,
-              isPlaying = isPlaying
+              isPlaying = isPlaying,
+              beforeAfterSplit = beforeAfterSplit,
+              hasClips = project.clips.isNotEmpty()
             )
 
             // Live Text Overlays
             project.textLayers.forEach { layer ->
-              if (playheadMs in layer.startMs..layer.endMs || project.clips.isEmpty()) {
+              if (!beforeAfterSplit && (playheadMs in layer.startMs..layer.endMs || project.clips.isEmpty())) {
                 LiveTextLayerOverlay(
                   layer = layer,
                   playheadMs = playheadMs
@@ -768,9 +795,11 @@ fun VideoEditorScreen(
               onClose = { studioVm.setActiveToolTab(EditorToolTab.NONE) }
             )
             EditorToolTab.VFX -> VfxLibraryPanel(
+              vfxLayers = project.vfxLayers,
               selectedVfx = project.vfxLayers.find { it.id == selectedVfxId } ?: project.vfxLayers.lastOrNull(),
               membershipTier = membershipTier,
               favoriteIds = favorites.filter { it.itemType == "VFX" }.map { it.itemId }.toSet(),
+              onSelectVfx = { studioVm.selectVfx(it) },
               onAddVfx = { studioVm.addVfxLayer(it) },
               onUpdateVfx = { studioVm.updateVfxLayer(it) },
               onRemoveVfx = { studioVm.removeVfxLayer(it) },
@@ -1138,9 +1167,11 @@ private fun buildComposeColorFilter(project: VideoProject): ColorFilter {
 private fun LiveVfxOverlayCanvas(
   vfxLayers: List<VfxLayerItem>,
   playheadMs: Long,
-  isPlaying: Boolean
+  isPlaying: Boolean,
+  beforeAfterSplit: Boolean,
+  hasClips: Boolean
 ) {
-  if (vfxLayers.isEmpty()) return
+  if (beforeAfterSplit || vfxLayers.isEmpty()) return
   val transition = rememberInfiniteTransition(label = "vfx_anim")
   val phase by transition.animateFloat(
     initialValue = 0f,
@@ -1149,81 +1180,19 @@ private fun LiveVfxOverlayCanvas(
     label = "vfx_phase"
   )
 
-  Canvas(modifier = Modifier.fillMaxSize()) {
+  Canvas(
+    modifier = Modifier
+      .fillMaxSize()
+      .clipToBounds()
+  ) {
     val activePhase = if (isPlaying) phase else ((playheadMs % 1800L) / 1800f)
     vfxLayers.forEach { vfx ->
-      val catalogItem = EffectCatalogs.vfxItems.find { it.id == vfx.effectId }
-      val primary = Color(catalogItem?.primaryColorHex ?: 0xFF00D4FF).copy(alpha = (vfx.opacity * vfx.intensity).coerceIn(0.1f, 0.95f))
-      val secondary = Color(catalogItem?.secondaryColorHex ?: 0xFF9D4EDD).copy(alpha = (vfx.opacity * 0.7f).coerceIn(0.1f, 0.85f))
-      val cx = size.width * vfx.posX
-      val cy = size.height * vfx.posY
-
-      rotate(degrees = vfx.rotationDeg, pivot = Offset(cx, cy)) {
-        when (vfx.category) {
-          "ELECTRIC" -> {
-            val bolt = Path().apply {
-              moveTo(cx - 28f * vfx.scale, cy - 110f * vfx.scale)
-              lineTo(cx + 12f * vfx.scale, cy - 20f * vfx.scale)
-              lineTo(cx - 18f * vfx.scale, cy + 10f * vfx.scale)
-              lineTo(cx + 26f * vfx.scale, cy + 115f * vfx.scale)
-            }
-            drawPath(bolt, color = primary, style = Stroke(width = 4f + 4f * vfx.intensity))
-            drawCircle(
-              color = secondary.copy(alpha = 0.25f * vfx.intensity),
-              radius = (65f + 25f * sin(activePhase * 6.28f)) * vfx.scale,
-              center = Offset(cx, cy),
-              style = Stroke(width = 3f)
-            )
-          }
-          "FIRE" -> {
-            drawCircle(
-              brush = Brush.radialGradient(listOf(primary, secondary, Color.Transparent), center = Offset(cx, cy)),
-              radius = 95f * vfx.scale * (0.85f + 0.25f * activePhase),
-              center = Offset(cx, cy)
-            )
-          }
-          "DIGITAL" -> {
-            for (i in 0..5) {
-              val y = ((i * 0.17f + activePhase) % 1f) * size.height
-              drawRect(
-                color = if (i % 2 == 0) primary.copy(alpha = 0.35f) else secondary.copy(alpha = 0.35f),
-                topLeft = Offset(0f, y),
-                size = Size(size.width, 6f + 10f * vfx.intensity)
-              )
-            }
-          }
-          "WEATHER" -> {
-            for (i in 0..18) {
-              val x = ((i * 53f + activePhase * 120f) % size.width)
-              val y = ((i * 97f + activePhase * size.height) % size.height)
-              if (vfx.effectId.contains("snow")) {
-                drawCircle(primary, radius = 4f * vfx.scale, center = Offset(x, y))
-              } else {
-                drawLine(primary, Offset(x, y), Offset(x - 10f, y + 26f), strokeWidth = 2.5f)
-              }
-            }
-          }
-          "ANIME" -> {
-            for (i in 0 until 16) {
-              val angle = (i / 16f) * 6.283f + activePhase * 0.4f
-              val rIn = 70f * vfx.scale
-              val rOut = size.maxDimension * 0.65f
-              drawLine(
-                color = primary.copy(alpha = 0.55f),
-                start = Offset(cx + cos(angle) * rIn, cy + sin(angle) * rIn),
-                end = Offset(cx + cos(angle) * rOut, cy + sin(angle) * rOut),
-                strokeWidth = 3f
-              )
-            }
-          }
-          else -> {
-            drawCircle(
-              brush = Brush.radialGradient(listOf(primary.copy(alpha = 0.45f), Color.Transparent), center = Offset(cx, cy)),
-              radius = 120f * vfx.scale,
-              center = Offset(cx, cy)
-            )
-          }
-        }
+      if (VfxRendererEngine.isLayerActiveAt(vfx, playheadMs, hasClips)) {
+        VfxRendererEngine.drawComposeVfxLayer(
+          scope = this,
+          vfx = vfx,
+          phase = activePhase
+        )
       }
     }
   }

@@ -450,13 +450,13 @@ fun ExportScreen(
         ) {
           Text(
             text = if (membershipTier == MembershipTier.FREE)
-              "Free exports include a VEXORA STUDIO watermark. Upgrade to Pro to remove it."
-            else "Pro Active: Zero watermark enabled.",
+              "Create a free account in Profile to unlock 2K/4K/8K & remove watermarks."
+            else "Pro Max Active (Free): Zero watermark & all resolutions unlocked.",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f)
           )
           if (membershipTier == MembershipTier.FREE) {
-            OutlinedButton(onClick = onOpenProUpgrade) { Text("Remove") }
+            OutlinedButton(onClick = onOpenProUpgrade) { Text("Unlock Free") }
           }
         }
       }

@@ -920,24 +920,28 @@ class StudioViewModel(
   fun setNotifications(enabled: Boolean) = viewModelScope.launch { prefsStore.setNotificationsEnabled(enabled) }
   fun markPermissionsPromptShown() = viewModelScope.launch { prefsStore.setPermissionsPromptShown(true) }
 
-  fun activateGuestProfile() {
+  fun activateGuestProfile(initialName: String = "Vexora Creator") {
     viewModelScope.launch {
-      val guestId = prefsStore.activateOrGetGuestProfile("Guest Creator")
-      _statusBanner.value = "Guest Account Ready: $guestId"
+      val cleanName = initialName.trim().ifBlank { "Vexora Creator" }
+      val accountId = prefsStore.activateOrGetGuestProfile(cleanName)
+      if (cleanName != "Vexora Creator") {
+        prefsStore.updateGuestName(cleanName)
+      }
+      _statusBanner.value = "Account Ready ($accountId) • Pro Max Free Unlocked!"
     }
   }
 
   fun updateGuestName(name: String) {
     viewModelScope.launch {
       prefsStore.updateGuestName(name)
-      _statusBanner.value = "Updated guest display name"
+      _statusBanner.value = "Updated creator display name"
     }
   }
 
   fun clearGuestProfile() {
     viewModelScope.launch {
       prefsStore.clearGuestProfile()
-      _statusBanner.value = "Guest session cleared."
+      _statusBanner.value = "Account session reset."
     }
   }
 
@@ -970,9 +974,5 @@ class StudioViewModel(
     }
   }
 
-  fun isGateUnlocked(gate: PlanGate, tier: MembershipTier): Boolean = when (gate) {
-    PlanGate.FREE -> true
-    PlanGate.PRO -> tier == MembershipTier.PRO || tier == MembershipTier.PRO_MAX
-    PlanGate.PRO_MAX -> tier == MembershipTier.PRO_MAX
-  }
+  fun isGateUnlocked(gate: PlanGate, tier: MembershipTier): Boolean = true
 }

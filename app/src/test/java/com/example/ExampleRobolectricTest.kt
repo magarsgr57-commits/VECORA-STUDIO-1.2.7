@@ -57,4 +57,47 @@ class ExampleRobolectricTest {
     assertTrue(guestId.startsWith("VEX-G"))
     assertEquals(guestId, store.activateOrGetGuestProfile())
   }
+
+  @Test
+  fun `vfx renderer generates overlay bitmap and respects time windows`() {
+    val layers = listOf(
+      com.example.model.VfxLayerItem(
+        id = "v1",
+        effectId = "elec_lightning",
+        name = "Lightning",
+        category = "ELECTRIC",
+        startMs = 1000L,
+        durationMs = 3000L
+      ),
+      com.example.model.VfxLayerItem(
+        id = "v2",
+        effectId = "cin_shake",
+        name = "Camera Shake",
+        category = "CINEMATIC",
+        startMs = 0L,
+        durationMs = 2000L,
+        blendMode = "ADD"
+      )
+    )
+
+    val bitmap = com.example.engine.VfxRendererEngine.renderVfxOverlayBitmap(
+      vfxLayers = layers,
+      aspectRatio = "9:16",
+      shortSidePx = 360
+    )
+    assertTrue(bitmap != null && bitmap.width == 360 && bitmap.height == 640)
+    bitmap?.recycle()
+
+    assertTrue(!com.example.engine.VfxRendererEngine.isLayerActiveAt(layers[0], 500L, hasClips = true))
+    assertTrue(com.example.engine.VfxRendererEngine.isLayerActiveAt(layers[0], 2500L, hasClips = true))
+    val cam = com.example.engine.VfxRendererEngine.computeCameraTransform(
+      vfxLayers = layers,
+      playheadMs = 800L,
+      isPlaying = false,
+      phase = 0.25f,
+      beforeAfterSplit = false,
+      hasClips = true
+    )
+    assertTrue(cam.translationX != 0f || cam.translationY != 0f || cam.rotationZ != 0f)
+  }
 }

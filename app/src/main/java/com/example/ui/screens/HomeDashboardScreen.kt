@@ -319,7 +319,7 @@ fun HomeDashboardScreen(
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = "Tap here to sign up with Google or auto-create a Guest ID in Profile.",
+                text = "Tap here to create your account in Profile & unlock all Pro Max features free.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.8f)
               )

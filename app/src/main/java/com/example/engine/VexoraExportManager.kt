@@ -76,7 +76,10 @@ class VexoraExportManager(private val context: Context) {
     val safeName = project.title.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "VexoraExport" }
     val outFile = File(exportDir, "${safeName}_${System.currentTimeMillis()}.mp4")
 
-    val editedClips = project.clips.mapIndexed { idx, clip ->
+    var timelineCursorMs = 0L
+    val editedClips = project.clips.map { clip ->
+      val clipStartMs = timelineCursorMs
+      timelineCursorMs += clip.effectiveDurationMs
       val itemBuilder = MediaItem.Builder().setUri(Uri.parse(clip.uriString))
       if (clip.isImage) {
         itemBuilder.setImageDurationMs(clip.effectiveDurationMs)
@@ -91,10 +94,11 @@ class VexoraExportManager(private val context: Context) {
       val videoEffects = Media3EffectsBuilder.buildClipVideoEffects(
         clip = clip,
         project = project,
-        includeOverlays = (idx == 0),
+        includeOverlays = true,
         membershipTier = membershipTier,
         targetWidth = targetW,
-        targetHeight = targetH
+        targetHeight = targetH,
+        clipStartTimelineMs = clipStartMs
       )
       val audioProcessors = if (clip.isImage) emptyList() else Media3EffectsBuilder.buildAudioProcessors(clip)
 
@@ -216,7 +220,10 @@ class VexoraExportManager(private val context: Context) {
       val safeName = project.title.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "VexoraAIVideo" }
       val outFile = File(exportDir, "${safeName}_${System.currentTimeMillis()}.mp4")
 
-      val editedClips = project.clips.mapIndexed { idx, clip ->
+      var timelineCursorMs = 0L
+      val editedClips = project.clips.map { clip ->
+        val clipStartMs = timelineCursorMs
+        timelineCursorMs += clip.effectiveDurationMs
         val itemBuilder = MediaItem.Builder().setUri(Uri.parse(clip.uriString))
         if (clip.isImage) {
           itemBuilder.setImageDurationMs(clip.effectiveDurationMs)
@@ -231,10 +238,11 @@ class VexoraExportManager(private val context: Context) {
         val videoEffects = Media3EffectsBuilder.buildClipVideoEffects(
           clip = clip,
           project = project,
-          includeOverlays = (idx == 0),
+          includeOverlays = true,
           membershipTier = membershipTier,
           targetWidth = targetW,
-          targetHeight = targetH
+          targetHeight = targetH,
+          clipStartTimelineMs = clipStartMs
         )
         val audioProcessors = if (clip.isImage) emptyList() else Media3EffectsBuilder.buildAudioProcessors(clip)
 

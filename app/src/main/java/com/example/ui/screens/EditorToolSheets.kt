@@ -270,9 +270,11 @@ private fun ActionChip(label: String, icon: androidx.compose.ui.graphics.vector.
 
 @Composable
 fun VfxLibraryPanel(
+  vfxLayers: List<VfxLayerItem>,
   selectedVfx: VfxLayerItem?,
   membershipTier: MembershipTier,
   favoriteIds: Set<String>,
+  onSelectVfx: (String) -> Unit,
   onAddVfx: (VfxCatalogItem) -> Unit,
   onUpdateVfx: (VfxLayerItem) -> Unit,
   onRemoveVfx: (String) -> Unit,
@@ -280,7 +282,9 @@ fun VfxLibraryPanel(
   onOpenProUpgrade: () -> Unit,
   onClose: () -> Unit
 ) {
-  var selectedCategory by remember { mutableStateOf("ELECTRIC") }
+  var selectedCategory by remember(selectedVfx?.category) {
+    mutableStateOf(selectedVfx?.category ?: "ELECTRIC")
+  }
   val items = remember(selectedCategory) {
     EffectCatalogs.vfxItems.filter { it.category == selectedCategory }
   }
@@ -293,7 +297,15 @@ fun VfxLibraryPanel(
         if (selectedVfx != null) {
           TextButton(onClick = {
             onUpdateVfx(
-              selectedVfx.copy(intensity = 0.75f, opacity = 0.9f, posX = 0.5f, posY = 0.5f, scale = 1f, rotationDeg = 0f, blendMode = "SCREEN")
+              selectedVfx.copy(
+                intensity = 0.75f,
+                opacity = 0.9f,
+                posX = 0.5f,
+                posY = 0.5f,
+                scale = 1f,
+                rotationDeg = 0f,
+                blendMode = "SCREEN"
+              )
             )
           }) { Text("Reset") }
           TextButton(onClick = { onRemoveVfx(selectedVfx.id) }) { Text("Remove", color = Color(0xFFEF4444)) }
@@ -307,6 +319,21 @@ fun VfxLibraryPanel(
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 12.dp)
     ) {
+      if (vfxLayers.isNotEmpty()) {
+        Text("Active Layers (${vfxLayers.size})", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(4.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          items(vfxLayers, key = { it.id }) { layer ->
+            FilterChip(
+              selected = layer.id == selectedVfx?.id,
+              onClick = { onSelectVfx(layer.id) },
+              label = { Text("${layer.name} (${layer.startMs / 1000L}s)") }
+            )
+          }
+        }
+        Spacer(Modifier.height(6.dp))
+      }
+
       LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(EffectCatalogs.vfxCategories) { cat ->
           FilterChip(
@@ -324,12 +351,17 @@ fun VfxLibraryPanel(
             (item.tier == PlanGate.PRO && membershipTier != MembershipTier.FREE) ||
             membershipTier == MembershipTier.PRO_MAX
           val isFav = favoriteIds.contains(item.id)
+          val isActiveEffect = selectedVfx?.effectId == item.id
           Surface(
-            color = Color(0xFF1D1D30),
+            color = if (isActiveEffect) Color(0xFF282044) else Color(0xFF1D1D30),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .width(126.dp)
-              .border(1.dp, Color(item.primaryColorHex).copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+              .border(
+                width = if (isActiveEffect) 2.dp else 1.dp,
+                color = if (isActiveEffect) VexoraElectricBlue else Color(item.primaryColorHex).copy(alpha = 0.5f),
+                shape = RoundedCornerShape(12.dp)
+              )
               .clickable {
                 if (unlocked) onAddVfx(item) else onOpenProUpgrade()
               }
@@ -365,7 +397,10 @@ fun VfxLibraryPanel(
         Text("Adjust: ${selectedVfx.name}", color = VexoraElectricBlue, style = MaterialTheme.typography.labelMedium)
         LabeledSlider("Intensity", selectedVfx.intensity, 0f..1f) { onUpdateVfx(selectedVfx.copy(intensity = it)) }
         LabeledSlider("Opacity", selectedVfx.opacity, 0f..1f) { onUpdateVfx(selectedVfx.copy(opacity = it)) }
-        LabeledSlider("Duration (s)", selectedVfx.durationMs / 1000f, 1f..15f) {
+        LabeledSlider("Start Time (s)", selectedVfx.startMs / 1000f, 0f..30f) {
+          onUpdateVfx(selectedVfx.copy(startMs = (it * 1000L).toLong().coerceAtLeast(0L)))
+        }
+        LabeledSlider("Duration (s)", selectedVfx.durationMs / 1000f, 1f..20f) {
           onUpdateVfx(selectedVfx.copy(durationMs = (it * 1000L).toLong()))
         }
         LabeledSlider("Position X", selectedVfx.posX, 0f..1f) { onUpdateVfx(selectedVfx.copy(posX = it)) }

@@ -86,26 +86,17 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.auth.onGoogleSignInClicked
-import com.example.billing.BillingFlowStatus
-import com.example.billing.PlayBillingManager
 import com.example.data.i18n.AppLanguage
 import com.example.data.i18n.AppStrings
 import com.example.data.local.LocalExportEntity
 import com.example.data.local.LocalFavoriteEntity
 import com.example.data.local.UserPreferences
-import com.example.data.remote.CloudPurchaseRecord
 import com.example.engine.DeviceVideoCapabilityDetector
-import com.example.model.BillingPlanOption
-import com.example.model.EffectCatalogs
 import com.example.model.MembershipTier
 import com.example.permissions.StudioPermissionsDialog
 import com.example.permissions.StudioPermissionsHelper
-import com.example.ui.components.VexoraEmptyState
 import com.example.ui.components.VexoraGradientButton
 import com.example.ui.components.VexoraPrimaryBrush
 import com.example.ui.components.formatBytes
@@ -127,44 +118,32 @@ fun ProfileScreen(
   strings: AppStrings,
   username: String,
   userHandle: String,
-  photoUrl: String?,
-  isSignedIn: Boolean,
-  isGuestActive: Boolean,
-  profileSyncError: String?,
+  hasCreatorAccount: Boolean,
   membershipTier: MembershipTier,
   projectCount: Int,
   favorites: List<LocalFavoriteEntity>,
   exports: List<LocalExportEntity>,
   onUpdateUsername: (String) -> Unit,
-  onRetryCloudProfileSync: () -> Unit,
-  onActivateGuestId: () -> Unit,
-  onClearGuestSession: () -> Unit,
+  onCreateAccount: (String) -> Unit,
+  onResetAccount: () -> Unit,
   onOpenProjects: () -> Unit,
   onOpenSettings: () -> Unit,
-  onOpenProUpgrade: () -> Unit,
-  onSignOutClicked: () -> Unit
+  onOpenProUpgrade: () -> Unit
 ) {
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) {
-    runCatching { CredentialManager.create(context) }.getOrNull()
-  }
   val clipboard = LocalClipboardManager.current
-  var isSigningIn by remember { mutableStateOf(false) }
-  var authError by remember { mutableStateOf<String?>(null) }
   var showEditName by remember { mutableStateOf(false) }
   var showFavoritesDialog by remember { mutableStateOf(false) }
   var showExportsDialog by remember { mutableStateOf(false) }
   var showAboutDialog by remember { mutableStateOf(false) }
   var showHelpDialog by remember { mutableStateOf(false) }
   var nameDraft by remember(username) { mutableStateOf(username) }
+  var newAccountNameDraft by remember { mutableStateOf("") }
 
   LazyColumn(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
     modifier = Modifier.fillMaxSize()
   ) {
-    // Top Profile Card (Google Cloud Account Only - Local Accounts Disabled)
     item {
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -179,21 +158,16 @@ fun ProfileScreen(
           }
         }
 
-        if (isSignedIn || isGuestActive) {
+        if (hasCreatorAccount) {
           Box(
             modifier = Modifier
               .size(92.dp)
               .clip(CircleShape)
               .border(2.5.dp, VexoraPrimaryBrush, CircleShape)
           ) {
-            val avatarModel: Any = if (isSignedIn && photoUrl != null) {
-              photoUrl
-            } else {
-              R.drawable.img_creator_avatar_1797014468844
-            }
             AsyncImage(
-              model = avatarModel,
-              contentDescription = if (isSignedIn && photoUrl != null) "Profile Photo" else "Creator Avatar",
+              model = R.drawable.img_creator_avatar_1797014468844,
+              contentDescription = "Creator Avatar",
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize()
             )
@@ -209,15 +183,15 @@ fun ProfileScreen(
             }
           ) {
             Text(
-              text = username.ifBlank { if (isSignedIn) "Vexora Creator" else "Guest Creator" },
+              text = username.ifBlank { "Vexora Creator" },
               style = MaterialTheme.typography.headlineMedium,
               fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.width(6.dp))
             Icon(
-              imageVector = if (isSignedIn) Icons.Default.Verified else Icons.Default.PersonAdd,
-              contentDescription = if (isSignedIn) "Verified Creator" else "Guest Creator",
-              tint = if (isSignedIn) VexoraElectricBlue else VexoraPurpleBright,
+              imageVector = Icons.Default.Verified,
+              contentDescription = "Pro Max Creator",
+              tint = VexoraElectricBlue,
               modifier = Modifier.size(18.dp)
             )
           }
@@ -240,136 +214,18 @@ fun ProfileScreen(
             Icon(Icons.Default.ContentCopy, contentDescription = "Copy User ID", modifier = Modifier.size(14.dp))
           }
 
-          if (isSignedIn) {
-            Spacer(Modifier.height(4.dp))
-            if (profileSyncError != null) {
-              Surface(
-                color = Color(0xFF3F1D2B),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(top = 6.dp)
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                  Icon(Icons.Default.Warning, contentDescription = null, tint = VexoraWarning, modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.width(8.dp))
-                  Text(
-                    text = "Account sync pending: $profileSyncError",
-                    color = Color(0xFFFCA5A5),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f)
-                  )
-                  TextButton(onClick = onRetryCloudProfileSync) {
-                    Text("Retry", color = VexoraElectricBlue)
-                  }
-                }
-              }
-            } else {
-              Surface(
-                color = VexoraSuccess.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(20.dp)
-              ) {
-                Text(
-                  text = "Google Cloud Account Active",
-                  color = VexoraSuccess,
-                  style = MaterialTheme.typography.labelSmall,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-              }
-            }
-          } else {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-              color = Color(0xFF141423),
-              shape = RoundedCornerShape(18.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, VexoraElectricBlue.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .testTag("profile_upgrade_google_card")
-            ) {
-              Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(14.dp)
-              ) {
-                Text(
-                  text = "Guest ID Active • Upgrade with Google",
-                  style = MaterialTheme.typography.titleSmall,
-                  color = Color.White,
-                  fontWeight = FontWeight.Bold
-                )
-                Text(
-                  text = "Sign up with Google to auto-create your cloud account, sync projects, and unlock Pro upgrades.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = Color.White.copy(alpha = 0.78f)
-                )
-                Button(
-                  onClick = {
-                    authError = null
-                    isSigningIn = true
-                    onGoogleSignInClicked(
-                      context = context,
-                      credentialManager = credentialManager,
-                      onAuthSuccess = {
-                        isSigningIn = false
-                      },
-                      onAuthError = { msg ->
-                        isSigningIn = false
-                        authError = msg
-                      },
-                      scope = scope,
-                      onAuthCancelled = {
-                        isSigningIn = false
-                      }
-                    )
-                  },
-                  enabled = !isSigningIn,
-                  shape = RoundedCornerShape(14.dp),
-                  colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = Color.White
-                  ),
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .background(VexoraPrimaryBrush, RoundedCornerShape(14.dp))
-                    .testTag("profile_google_signup_button")
-                ) {
-                  if (isSigningIn) {
-                    CircularProgressIndicator(
-                      modifier = Modifier.size(20.dp),
-                      color = Color.White,
-                      strokeWidth = 2.dp
-                    )
-                  } else {
-                    Icon(Icons.Default.AccountCircle, contentDescription = null, tint = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                      text = strings.signInWithGoogle,
-                      style = MaterialTheme.typography.labelLarge,
-                      color = Color.White,
-                      fontWeight = FontWeight.Bold
-                    )
-                  }
-                }
-                if (authError != null) {
-                  Surface(
-                    color = Color(0xFF3F1D2B),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                  ) {
-                    Text(
-                      text = authError!!,
-                      color = Color(0xFFFCA5A5),
-                      style = MaterialTheme.typography.bodySmall,
-                      modifier = Modifier.padding(10.dp)
-                    )
-                  }
-                }
-              }
-            }
+          Spacer(Modifier.height(6.dp))
+          Surface(
+            color = VexoraSuccess.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(20.dp)
+          ) {
+            Text(
+              text = "Pro Max Active • All Features Free",
+              color = VexoraSuccess,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
           }
         } else {
           Surface(
@@ -393,10 +249,10 @@ fun ProfileScreen(
                   .background(VexoraPrimaryBrush)
               ) {
                 Icon(
-                  imageVector = Icons.Default.AccountCircle,
+                  imageVector = Icons.Default.PersonAdd,
                   contentDescription = null,
                   tint = Color.White,
-                  modifier = Modifier.size(36.dp)
+                  modifier = Modifier.size(34.dp)
                 )
               }
               Text(
@@ -412,28 +268,18 @@ fun ProfileScreen(
                 color = Color.White.copy(alpha = 0.78f),
                 textAlign = TextAlign.Center
               )
-              Spacer(Modifier.height(4.dp))
+              OutlinedTextField(
+                value = newAccountNameDraft,
+                onValueChange = { newAccountNameDraft = it },
+                singleLine = true,
+                label = { Text("Creator Name (Optional)") },
+                placeholder = { Text("Vexora Creator") },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("profile_creator_name_input")
+              )
               Button(
-                onClick = {
-                  authError = null
-                  isSigningIn = true
-                  onGoogleSignInClicked(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onAuthSuccess = {
-                      isSigningIn = false
-                    },
-                    onAuthError = { msg ->
-                      isSigningIn = false
-                      authError = msg
-                    },
-                    scope = scope,
-                    onAuthCancelled = {
-                      isSigningIn = false
-                    }
-                  )
-                },
-                enabled = !isSigningIn,
+                onClick = { onCreateAccount(newAccountNameDraft) },
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                   containerColor = Color.Transparent,
@@ -443,58 +289,16 @@ fun ProfileScreen(
                   .fillMaxWidth()
                   .height(52.dp)
                   .background(VexoraPrimaryBrush, RoundedCornerShape(16.dp))
-                  .testTag("profile_google_signup_button")
+                  .testTag("profile_create_account_button")
               ) {
-                if (isSigningIn) {
-                  CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = Color.White,
-                    strokeWidth = 2.dp
-                  )
-                } else {
-                  Icon(Icons.Default.AccountCircle, contentDescription = null, tint = Color.White)
-                  Spacer(Modifier.width(8.dp))
-                  Text(
-                    text = strings.signInWithGoogle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                  )
-                }
-              }
-
-              OutlinedButton(
-                onClick = onActivateGuestId,
-                enabled = !isSigningIn,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(48.dp)
-                  .testTag("profile_guest_signup_button")
-              ) {
-                Icon(Icons.Default.PersonAdd, contentDescription = null, tint = VexoraElectricBlue)
+                Icon(Icons.Default.PersonAdd, contentDescription = null, tint = Color.White)
                 Spacer(Modifier.width(8.dp))
                 Text(
                   text = strings.createGuestIdBtn,
                   style = MaterialTheme.typography.titleSmall,
                   color = Color.White,
-                  fontWeight = FontWeight.SemiBold
+                  fontWeight = FontWeight.Bold
                 )
-              }
-
-              if (authError != null) {
-                Surface(
-                  color = Color(0xFF3F1D2B),
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.fillMaxWidth()
-                ) {
-                  Text(
-                    text = authError!!,
-                    color = Color(0xFFFCA5A5),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(10.dp)
-                  )
-                }
               }
             }
           }
@@ -502,7 +306,7 @@ fun ProfileScreen(
       }
     }
 
-    // Membership Banner matching Reference 1 & 2
+    // Membership Banner showing Free Pro Max status
     item {
       Surface(
         shape = RoundedCornerShape(18.dp),
@@ -524,21 +328,21 @@ fun ProfileScreen(
           Icon(
             Icons.Default.WorkspacePremium,
             contentDescription = null,
-            tint = if (membershipTier == MembershipTier.FREE) VexoraPurpleBright else VexoraGold,
+            tint = VexoraGold,
             modifier = Modifier.size(32.dp)
           )
           Spacer(Modifier.width(12.dp))
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = membershipTier.label,
+              text = if (hasCreatorAccount) "${membershipTier.label} (Free)" else "Free Pro Max Ready",
               style = MaterialTheme.typography.titleMedium,
               color = Color.White,
               fontWeight = FontWeight.Bold
             )
             Text(
-              text = if (membershipTier == MembershipTier.FREE)
-                "Unlock 4K Export, No Watermark & Pro VFX"
-              else "Verified Play Billing Entitlement Active",
+              text = if (hasCreatorAccount)
+                "All Pro VFX, LUTs, 4K/8K & Zero Watermark Active"
+              else "Create your account above to unlock all Pro Max levels free",
               style = MaterialTheme.typography.bodyMedium,
               color = Color.White.copy(alpha = 0.78f)
             )
@@ -548,7 +352,7 @@ fun ProfileScreen(
             shape = RoundedCornerShape(20.dp)
           ) {
             Text(
-              text = if (membershipTier == MembershipTier.FREE) "Upgrade" else "Manage",
+              text = if (hasCreatorAccount) "Active" else "Unlock",
               style = MaterialTheme.typography.labelLarge,
               color = Color(0xFF1A1033),
               fontWeight = FontWeight.Bold,
@@ -559,7 +363,7 @@ fun ProfileScreen(
       }
     }
 
-    // Profile Menu Items matching Reference 1 & 2
+    // Profile Menu Items
     item {
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -580,24 +384,10 @@ fun ProfileScreen(
       }
     }
 
-    if (isSignedIn) {
+    if (hasCreatorAccount) {
       item {
         OutlinedButton(
-          onClick = onSignOutClicked,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .testTag("profile_sign_out_button")
-        ) {
-          Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = VexoraError)
-          Spacer(Modifier.width(8.dp))
-          Text(strings.signOut, color = VexoraError)
-        }
-      }
-    } else if (isGuestActive) {
-      item {
-        OutlinedButton(
-          onClick = onClearGuestSession,
+          onClick = onResetAccount,
           modifier = Modifier
             .fillMaxWidth()
             .height(50.dp)
@@ -605,7 +395,7 @@ fun ProfileScreen(
         ) {
           Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = VexoraError)
           Spacer(Modifier.width(8.dp))
-          Text("Reset Guest ID Session", color = VexoraError)
+          Text(strings.signOut, color = VexoraError)
         }
       }
     }
@@ -1080,12 +870,12 @@ fun SettingsScreen(
               Text("Privacy & Account Security", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-              "Zero storage permissions required. Google-signed-in cloud data is strictly isolated by Auth UID; Guest IDs store edits locally on device.",
+              "Zero storage permissions required. All user projects, favorites, presets, and exports are stored securely on your device.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedButton(onClick = onRestorePurchases) {
-              Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+              Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(6.dp))
               Text(strings.restorePurchases)
             }
@@ -1099,40 +889,13 @@ fun SettingsScreen(
 @Composable
 fun ProUpgradeScreen(
   membershipTier: MembershipTier,
-  isSignedIn: Boolean,
-  purchases: List<CloudPurchaseRecord>,
-  onSubmitPurchaseToken: (productId: String, orderId: String, purchaseToken: String) -> Unit,
+  hasCreatorAccount: Boolean,
+  onActivateFreeProAccount: () -> Unit,
   onBack: () -> Unit
 ) {
   BackHandler { onBack() }
 
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) {
-    runCatching { CredentialManager.create(context) }.getOrNull()
-  }
-  var authError by remember { mutableStateOf<String?>(null) }
-  val billingManager = remember(context) {
-    PlayBillingManager(context) { productId, orderId, token ->
-      onSubmitPurchaseToken(productId, orderId, token)
-    }
-  }
-
-  LaunchedEffect(Unit) {
-    billingManager.startConnection()
-  }
-  DisposableEffect(billingManager) {
-    onDispose { billingManager.release() }
-  }
-
-  val billingStatus by billingManager.status.collectAsStateWithLifecycle()
-  val productDetailsMap by billingManager.productDetailsMap.collectAsStateWithLifecycle()
-
-  var selectedTab by remember { mutableIntStateOf(0) } // 0 = PRO, 1 = PRO MAX
-  var selectedPlan by remember { mutableStateOf<BillingPlanOption?>(null) }
-
-  val targetTier = if (selectedTab == 0) MembershipTier.PRO else MembershipTier.PRO_MAX
-  val plans = remember(targetTier) { EffectCatalogs.billingPlans.filter { it.tier == targetTier } }
+  var selectedTab by remember { mutableIntStateOf(1) } // 0 = PRO, 1 = PRO MAX
 
   Column(
     modifier = Modifier
@@ -1148,15 +911,24 @@ fun ProUpgradeScreen(
       IconButton(onClick = onBack, modifier = Modifier.testTag("pro_back_button")) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
       }
-      Text("Vexora Membership & Billing", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-      TextButton(onClick = { billingManager.restorePurchases() }) {
-        Text("Restore")
+      Text("Pro & Pro Max (Free)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+      Surface(
+        color = VexoraSuccess.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(10.dp)
+      ) {
+        Text(
+          text = "100% FREE",
+          style = MaterialTheme.typography.labelMedium,
+          color = VexoraSuccess,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
       }
     }
 
     TabRow(selectedTabIndex = selectedTab) {
-      Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Vexora Pro") })
-      Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Vexora Pro Max") })
+      Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Vexora Pro (Free)") })
+      Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Vexora Pro Max (Free)") })
     }
 
     LazyColumn(
@@ -1170,20 +942,31 @@ fun ProUpgradeScreen(
           shape = RoundedCornerShape(16.dp),
           modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, VexoraPurple.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+            .border(1.dp, VexoraElectricBlue.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
         ) {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(14.dp)) {
-            Text("Current Status: ${membershipTier.label}", fontWeight = FontWeight.Bold, color = VexoraElectricBlue)
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = VexoraGold)
+              Spacer(Modifier.width(8.dp))
+              Text(
+                text = if (hasCreatorAccount)
+                  "Status: ${membershipTier.label} • Active Free"
+                else
+                  "Status: Ready to Unlock Free",
+                fontWeight = FontWeight.Bold,
+                color = if (hasCreatorAccount) VexoraSuccess else VexoraElectricBlue
+              )
+            }
             val features = if (selectedTab == 0) listOf(
-              "Premium LUT Packs & Pro Filters",
-              "Pro VFX Library & Transitions",
-              "Premium Fonts & Keyframe Tools",
-              "4K Export (supported devices) & No Watermark"
+              "All Pro LUT Packs & Cinema Filters",
+              "All Pro VFX Library & Smooth Transitions",
+              "Premium Fonts, Keyframe Graph & Speed Ramps",
+              "2K / 4K / 8K Export (device-supported) & Zero Watermark"
             ) else listOf(
-              "Everything in Vexora Pro",
-              "Exclusive Pro Max VFX Collections",
-              "Exclusive Pro Max LUT Packs",
-              "Advanced Motion Tools & Pro Presets"
+              "Everything in Vexora Pro (Free)",
+              "Exclusive Pro Max VFX Collections & Impact Trails",
+              "Exclusive Pro Max LUTs & Anime Vivid Grades",
+              "Pro AI Photo & Video Studio + Custom Presets"
             )
             features.forEach { f ->
               Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1196,129 +979,44 @@ fun ProUpgradeScreen(
         }
       }
 
-      items(plans, key = { it.productId }) { plan ->
-        val livePrice = productDetailsMap[plan.productId]?.let { details ->
-          details.oneTimePurchaseOfferDetails?.formattedPrice
-            ?: details.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
-        } ?: plan.fallbackPrice
-
+      item {
         Surface(
-          color = MaterialTheme.colorScheme.surfaceVariant,
+          color = Color(0xFF141B2D),
           shape = RoundedCornerShape(16.dp),
           modifier = Modifier
             .fillMaxWidth()
-            .border(1.5.dp, if (selectedPlan?.productId == plan.productId) VexoraElectricBlue else MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-            .clickable { selectedPlan = plan }
-            .testTag("billing_plan_${plan.productId}")
+            .border(1.dp, VexoraSuccess.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(16.dp)
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(plan.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (plan.savingsBadge != null) {
-                  Spacer(Modifier.width(8.dp))
-                  Surface(color = VexoraPurple.copy(alpha = 0.25f), shape = RoundedCornerShape(6.dp)) {
-                    Text(plan.savingsBadge, style = MaterialTheme.typography.labelSmall, color = VexoraPurpleBright, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                  }
-                }
-              }
-              Text(plan.renewalPeriod, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(livePrice, style = MaterialTheme.typography.titleLarge, color = VexoraElectricBlue, fontWeight = FontWeight.ExtraBold)
-          }
-        }
-      }
-
-      // Honest Google Play Billing status & backend verification notice
-      item {
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceVariant,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(16.dp)) {
             Text(
-              "Google Play Billing & Backend Verification",
-              style = MaterialTheme.typography.titleMedium
+              text = if (hasCreatorAccount)
+                "All Pro & Pro Max Features Active ($0.00)"
+              else
+                "Unlock Every Pro & Pro Max Level Free",
+              style = MaterialTheme.typography.titleMedium,
+              color = Color.White,
+              fontWeight = FontWeight.Bold
             )
-            when (val s = billingStatus) {
-              is BillingFlowStatus.Connecting -> Text(s.message, style = MaterialTheme.typography.bodyMedium)
-              is BillingFlowStatus.Ready -> Text(
-                "Connected to Google Play Billing (${s.productsFound} Play Console products matched). Subscriptions auto-renew unless cancelled in Google Play Subscriptions at least 24 hours before renewal.",
-                style = MaterialTheme.typography.bodyMedium
-              )
-              is BillingFlowStatus.PurchaseSubmittedForVerification -> Text(
-                "Purchase ${s.orderId} submitted to backend (PENDING_VERIFICATION). Entitlement unlocks automatically once server receipt verification completes.",
-                color = VexoraSuccess,
-                style = MaterialTheme.typography.bodyMedium
-              )
-              is BillingFlowStatus.PendingPayment -> Text(s.message, color = VexoraWarning, style = MaterialTheme.typography.bodyMedium)
-              is BillingFlowStatus.Cancelled -> Text(s.message, style = MaterialTheme.typography.bodyMedium)
-              is BillingFlowStatus.Failed -> Text(s.message, color = VexoraError, style = MaterialTheme.typography.bodyMedium)
-              BillingFlowStatus.Idle -> Unit
-            }
-
-            if (!isSignedIn) {
-              if (authError != null) {
-                Text(
-                  text = authError!!,
-                  color = VexoraError,
-                  style = MaterialTheme.typography.bodySmall
-                )
-              }
+            Text(
+              text = if (hasCreatorAccount)
+                "Every Pro effect, LUT, transition, font, and watermark-free 4K/8K export is automatically unlocked on your account."
+              else
+                "Create your free Vexora account in 1 tap and all Pro & Pro Max features activate automatically.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = Color.White.copy(alpha = 0.8f)
+            )
+            if (!hasCreatorAccount) {
               VexoraGradientButton(
-                text = "Sign Up / Sign In with Google to Subscribe",
-                onClick = {
-                  authError = null
-                  onGoogleSignInClicked(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onAuthSuccess = {},
-                    onAuthError = { authError = it },
-                    scope = scope
-                  )
-                }
+                text = "Create Account & Unlock Pro Max Free",
+                testTag = "pro_activate_free_account_button",
+                onClick = onActivateFreeProAccount
               )
             } else {
               VexoraGradientButton(
-                text = selectedPlan?.let { "Continue with Google Play • ${it.title}" } ?: "Select a Plan Above",
-                enabled = selectedPlan != null,
-                testTag = "launch_play_billing_button",
-                onClick = {
-                  selectedPlan?.let { plan ->
-                    billingManager.launchPurchase(context, plan.productId)
-                  }
-                }
+                text = "Start Creating with Pro Max",
+                testTag = "pro_back_to_studio_button",
+                onClick = onBack
               )
-            }
-          }
-        }
-      }
-
-      item {
-        Text("Purchase History (${purchases.size})", style = MaterialTheme.typography.titleMedium)
-      }
-
-      if (purchases.isEmpty()) {
-        item {
-          VexoraEmptyState(
-            title = "No Purchases Recorded",
-            subtitle = "Verified Google Play purchases and subscription receipts appear here."
-          )
-        }
-      } else {
-        items(purchases, key = { it.id }) { p ->
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-          ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-              Text("${p.productId} • ${p.verificationStatus}", fontWeight = FontWeight.Bold)
-              Text("Order: ${p.orderId}", style = MaterialTheme.typography.bodyMedium)
             }
           }
         }

@@ -10,6 +10,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
@@ -38,7 +39,8 @@ object Media3EffectsBuilder {
     includeOverlays: Boolean,
     membershipTier: MembershipTier,
     targetWidth: Int? = null,
-    targetHeight: Int? = null
+    targetHeight: Int? = null,
+    clipStartTimelineMs: Long = 0L
   ): List<Effect> {
     val effects = mutableListOf<Effect>()
 
@@ -69,11 +71,51 @@ object Media3EffectsBuilder {
     // 4. LUT + Filter + Color Grading
     effects.addAll(buildColorEffects(project.colorGrade))
 
-    // 5. Text Overlays + Watermark (burned into exported frame via Media3 OverlayEffect)
+    // 5. Presentation resolution (applied before OverlayEffect so VFX & Text align cleanly at target resolution)
+    if (targetWidth != null && targetHeight != null) {
+      effects.add(Presentation.createForWidthAndHeight(targetWidth, targetHeight, Presentation.LAYOUT_SCALE_TO_FIT))
+    } else if (targetHeight != null) {
+      effects.add(Presentation.createForHeight(targetHeight))
+    }
+
+    // 6. VFX BitmapOverlay + Text Overlays + Watermark (burned into exported frame via Media3 OverlayEffect)
     if (includeOverlays) {
       val overlays = mutableListOf<TextureOverlay>()
+      val clipEndMs = clipStartTimelineMs + clip.effectiveDurationMs
+      val activeVfx = project.vfxLayers.filter { vfx ->
+        val vfxStart = vfx.startMs.coerceAtLeast(0L)
+        val vfxEnd = vfxStart + vfx.durationMs.coerceAtLeast(300L)
+        vfxEnd >= clipStartTimelineMs && vfxStart <= clipEndMs
+      }
+
+      if (activeVfx.isNotEmpty()) {
+        val vfxBitmap = VfxRendererEngine.renderVfxOverlayBitmap(
+          vfxLayers = activeVfx,
+          aspectRatio = project.aspectRatio,
+          shortSidePx = 540
+        )
+        if (vfxBitmap != null) {
+          val scaleX = if (targetWidth != null && vfxBitmap.width > 0) {
+            targetWidth.toFloat() / vfxBitmap.width.toFloat()
+          } else 1f
+          val scaleY = if (targetHeight != null && vfxBitmap.height > 0) {
+            targetHeight.toFloat() / vfxBitmap.height.toFloat()
+          } else 1f
+          val vfxSettings = StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(0f, 0f)
+            .setBackgroundFrameAnchor(0f, 0f)
+            .setScale(scaleX, scaleY)
+            .setAlphaScale(1f)
+            .build()
+          overlays.add(BitmapOverlay.createStaticBitmapOverlay(vfxBitmap, vfxSettings))
+        }
+      }
+
       for (layer in project.textLayers) {
-        if (layer.text.isNotBlank()) {
+        val txtStart = layer.startMs.coerceAtLeast(0L)
+        val txtEnd = layer.endMs.coerceAtLeast(txtStart + 300L)
+        val overlapsClip = txtEnd >= clipStartTimelineMs && txtStart <= clipEndMs
+        if (layer.text.isNotBlank() && overlapsClip) {
           val span = SpannableString(layer.text).apply {
             val rgbColor = (layer.textColorHex and 0x00FFFFFF).toInt() or 0xFF000000.toInt()
             setSpan(ForegroundColorSpan(rgbColor), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -102,13 +144,6 @@ object Media3EffectsBuilder {
       if (overlays.isNotEmpty()) {
         effects.add(OverlayEffect(overlays))
       }
-    }
-
-    // 6. Presentation resolution
-    if (targetWidth != null && targetHeight != null) {
-      effects.add(Presentation.createForWidthAndHeight(targetWidth, targetHeight, Presentation.LAYOUT_SCALE_TO_FIT))
-    } else if (targetHeight != null) {
-      effects.add(Presentation.createForHeight(targetHeight))
     }
 
     return effects

@@ -144,8 +144,8 @@ fun ProBadgePill(
     MembershipTier.PRO_MAX -> VexoraPrimaryBrush
   }
   val text = when (tier) {
-    MembershipTier.FREE -> "Pro"
-    MembershipTier.PRO -> "PRO"
+    MembershipTier.FREE -> "PRO FREE"
+    MembershipTier.PRO -> "PRO FREE"
     MembershipTier.PRO_MAX -> "PRO MAX"
   }
   Row(

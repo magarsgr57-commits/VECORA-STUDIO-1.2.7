@@ -39,11 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
-import com.example.auth.attemptAutoSignIn
 import com.example.data.i18n.AppStrings
 import com.example.ui.components.VexoraLogoImage
 import com.example.ui.components.VexoraPrimaryBrush
@@ -65,27 +63,13 @@ fun SplashScreen(
   )
 
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
 
   LaunchedEffect(Unit) {
-    try {
-      val credentialManager = CredentialManager.create(context)
-      attemptAutoSignIn(
-        context = context,
-        credentialManager = credentialManager,
-        onAuthSuccess = {},
-        onUnauthenticated = {},
-        scope = scope
-      )
-    } catch (_: Throwable) {
-      // Never block or crash splash startup on devices without Play Services / Credential Provider
-    } finally {
-      targetProgress = 0.75f
-      delay(450)
-      targetProgress = 1.0f
-      delay(450)
-      onSplashFinished()
-    }
+    targetProgress = 0.75f
+    delay(420)
+    targetProgress = 1.0f
+    delay(420)
+    onSplashFinished()
   }
 
   Box(

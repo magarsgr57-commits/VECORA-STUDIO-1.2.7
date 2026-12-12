@@ -50,10 +50,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,20 +65,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.auth.attemptAutoSignIn
 import com.example.auth.configureAppCheck
-import com.example.auth.signOutGoogle
 import com.example.data.i18n.AppLanguage
 import com.example.data.i18n.stringsFor
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPreferencesStore
 import com.example.data.local.VexoraDatabase
-import com.example.data.remote.VexoraCloudRepository
 import com.example.model.EffectCatalogs
 import com.example.model.MembershipTier
 import com.example.model.TemplateCatalogItem
@@ -104,16 +98,9 @@ import com.example.ui.theme.VexoraTheme
 import com.example.update.AppUpdateAvailableDialog
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
-import com.example.viewmodel.CloudSessionViewModel
 import com.example.viewmodel.EditorToolTab
 import com.example.viewmodel.GeminiAssistantViewModel
 import com.example.viewmodel.StudioViewModel
-import com.example.viewmodel.UiState
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 private enum class MainTab {
@@ -157,20 +144,6 @@ private fun VexoraAppRoot(
 ) {
   var showSplash by rememberSaveable { mutableStateOf(true) }
 
-  var currentUser by remember {
-    mutableStateOf<FirebaseUser?>(runCatching { Firebase.auth.currentUser }.getOrNull())
-  }
-  DisposableEffect(Unit) {
-    val auth = runCatching { Firebase.auth }.getOrNull()
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-      currentUser = firebaseAuth.currentUser
-    }
-    auth?.addAuthStateListener(listener)
-    onDispose {
-      auth?.removeAuthStateListener(listener)
-    }
-  }
-
   if (showSplash) {
     SplashScreen(
       strings = strings,
@@ -178,7 +151,6 @@ private fun VexoraAppRoot(
     )
   } else {
     VexoraStudioShell(
-      currentUser = currentUser,
       prefs = prefs,
       prefsStore = prefsStore,
       strings = strings
@@ -188,85 +160,30 @@ private fun VexoraAppRoot(
 
 @Composable
 private fun VexoraStudioShell(
-  currentUser: FirebaseUser?,
   prefs: UserPreferences,
   prefsStore: UserPreferencesStore,
   strings: com.example.data.i18n.AppStrings
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) {
-    runCatching { CredentialManager.create(context) }.getOrNull()
-  }
 
   val database = remember(context) { VexoraDatabase.getInstance(context) }
   val dao = remember(database) { database.vexoraDao() }
-  val firestore = remember(context) {
-    runCatching {
-      FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
-    }.getOrNull()
-  }
 
-  val uid = currentUser?.uid
-  val cloudRepo = remember(uid, firestore) {
-    if (uid != null && firestore != null) VexoraCloudRepository(db = firestore) else null
-  }
-
-  val cloudVm: CloudSessionViewModel? = if (uid != null && cloudRepo != null) {
-    key(uid) {
-      val vm: CloudSessionViewModel = viewModel(
-        key = "cloud_session_$uid",
-        factory = object : ViewModelProvider.Factory {
-          @Suppress("UNCHECKED_CAST")
-          override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CloudSessionViewModel(cloudRepo = cloudRepo, currentUserId = uid) as T
-          }
-        }
-      )
-      LaunchedEffect(uid) {
-        vm.initializeProfile(
-          username = currentUser.displayName ?: "Vexora Creator",
-          photoUrl = currentUser.photoUrl?.toString(),
-          language = prefs.languageCode,
-          themeMode = if (prefs.darkMode) "DARK" else "LIGHT"
-        )
+  val studioVm: StudioViewModel = viewModel(
+    key = "studio_local_session",
+    factory = object : ViewModelProvider.Factory {
+      @Suppress("UNCHECKED_CAST")
+      override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        return StudioViewModel(dao = dao, prefsStore = prefsStore, cloudRepo = null) as T
       }
-      vm
     }
-  } else {
-    null
-  }
+  )
 
-  val sessionScopeKey = uid ?: "unauthenticated_session"
-  val studioVm: StudioViewModel = key(sessionScopeKey) {
-    viewModel(
-      key = "studio_$sessionScopeKey",
-      factory = object : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-          return StudioViewModel(dao = dao, prefsStore = prefsStore, cloudRepo = cloudRepo) as T
-        }
-      }
-    )
-  }
+  val geminiVm: GeminiAssistantViewModel = viewModel(key = "gemini_studio_local")
 
-  val geminiVm: GeminiAssistantViewModel = viewModel(key = "gemini_studio_$sessionScopeKey")
-
-  val cloudProfileState = cloudVm?.profileState?.collectAsStateWithLifecycle()?.value
-  val cloudProfile = (cloudProfileState as? UiState.Success)?.data
-  val profileInitState = cloudVm?.profileInitState?.collectAsStateWithLifecycle()?.value
-  val profileSyncError = (profileInitState as? UiState.Error)?.message
-  val membershipTier = if (cloudVm != null) {
-    cloudVm.membershipTier.collectAsStateWithLifecycle().value
-  } else {
-    MembershipTier.FREE
-  }
-  val cloudPurchases = if (cloudVm != null) {
-    val state = cloudVm.cloudPurchasesState.collectAsStateWithLifecycle().value
-    (state as? UiState.Success)?.data.orEmpty()
-  } else {
-    emptyList()
-  }
+  val hasCreatorAccount = !prefs.guestId.isNullOrBlank()
+  val membershipTier = if (hasCreatorAccount) MembershipTier.PRO_MAX else MembershipTier.FREE
 
   val recentProjects by studioVm.localProjects.collectAsStateWithLifecycle()
   val favorites by studioVm.localFavorites.collectAsStateWithLifecycle()
@@ -274,27 +191,16 @@ private fun VexoraStudioShell(
   val banner by studioVm.statusBanner.collectAsStateWithLifecycle()
   val appUpdateState by studioVm.appUpdateState.collectAsStateWithLifecycle()
 
-  var autoSignInAttempted by rememberSaveable { mutableStateOf(false) }
   var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
-    if (currentUser == null && !autoSignInAttempted && credentialManager != null) {
-      autoSignInAttempted = true
-      attemptAutoSignIn(
-        context = context,
-        credentialManager = credentialManager,
-        onAuthSuccess = {},
-        onUnauthenticated = {},
-        scope = scope
-      )
-    }
     studioVm.checkForAppUpdates(silent = true)
   }
 
   var activeTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
   var fullScreen by rememberSaveable { mutableStateOf(FullScreenDestination.NONE) }
 
-  var showPermissionsDialog by remember(uid) {
+  var showPermissionsDialog by remember {
     mutableStateOf(
       !prefs.permissionsPromptShown && !StudioPermissionsHelper.checkAll(context).allGranted
     )
@@ -322,9 +228,6 @@ private fun VexoraStudioShell(
     }
   }
 
-  val hasGuestAccount = !prefs.guestId.isNullOrBlank()
-  val hasCreatorAccount = currentUser != null || hasGuestAccount
-
   val availableUpdate = appUpdateState as? AppUpdateUiState.UpdateAvailable
   if (availableUpdate != null &&
     dismissedUpdateTag != availableUpdate.info.tagName &&
@@ -348,7 +251,7 @@ private fun VexoraStudioShell(
     fullScreen = FullScreenDestination.NONE
     activeTab = MainTab.PROFILE
     scope.launch {
-      snackbarHostState.showSnackbar("Sign up with Google or create a Guest ID in Profile first.")
+      snackbarHostState.showSnackbar("Create your free account in Profile to unlock all Pro features & start editing.")
     }
     return false
   }
@@ -380,15 +283,8 @@ private fun VexoraStudioShell(
     fullScreen = FullScreenDestination.EDITOR
   }
 
-  val resolvedUsername = cloudProfile?.username
-    ?: currentUser?.displayName
-    ?: prefs.guestName
-    ?: ""
-  val resolvedHandle = cloudProfile?.vexoraHandle
-    ?: uid?.let { "Vexora_${it.takeLast(4).uppercase()}" }
-    ?: prefs.guestId
-    ?: ""
-  val resolvedPhoto = cloudProfile?.photoUrl ?: currentUser?.photoUrl?.toString()
+  val resolvedUsername = prefs.guestName.orEmpty()
+  val resolvedHandle = prefs.guestId.orEmpty()
 
   if (fullScreen != FullScreenDestination.NONE) {
     BackHandler {
@@ -475,22 +371,10 @@ private fun VexoraStudioShell(
         strings = strings,
         prefs = prefs,
         appUpdateState = appUpdateState,
-        onSetLanguage = { code ->
-          studioVm.setLanguage(code)
-          cloudVm?.updateCloudSettings(language = code)
-        },
-        onSetDarkMode = { dark ->
-          studioVm.setDarkMode(dark)
-          cloudVm?.updateCloudSettings(themeMode = if (dark) "DARK" else "LIGHT")
-        },
-        onSetDefaultQuality = { q ->
-          studioVm.setDefaultExportQuality(q)
-          cloudVm?.updateCloudSettings(defaultExportQuality = q)
-        },
-        onSetDefaultFps = { fps ->
-          studioVm.setDefaultFps(fps)
-          cloudVm?.updateCloudSettings(defaultFps = fps)
-        },
+        onSetLanguage = { code -> studioVm.setLanguage(code) },
+        onSetDarkMode = { dark -> studioVm.setDarkMode(dark) },
+        onSetDefaultQuality = { q -> studioVm.setDefaultExportQuality(q) },
+        onSetDefaultFps = { fps -> studioVm.setDefaultFps(fps) },
         onSetProxyMode = { studioVm.setProxyMode(it) },
         onSetHardwareAccel = { studioVm.setHardwareAccel(it) },
         onSetNotifications = { studioVm.setNotifications(it) },
@@ -504,17 +388,8 @@ private fun VexoraStudioShell(
     FullScreenDestination.PRO_UPGRADE -> {
       ProUpgradeScreen(
         membershipTier = membershipTier,
-        isSignedIn = currentUser != null,
-        purchases = cloudPurchases,
-        onSubmitPurchaseToken = { productId, orderId, token ->
-          cloudVm?.submitPurchase(productId, orderId, token) { res ->
-            if (res.isSuccess) {
-              studioVm.showBanner("Receipt submitted for server verification.")
-            } else {
-              studioVm.showBanner("Failed to submit receipt: ${res.exceptionOrNull()?.localizedMessage}")
-            }
-          }
-        },
+        hasCreatorAccount = hasCreatorAccount,
+        onActivateFreeProAccount = { studioVm.activateGuestProfile("Vexora Creator") },
         onBack = { fullScreen = FullScreenDestination.NONE }
       )
     }
@@ -593,53 +468,23 @@ private fun VexoraStudioShell(
                 strings = strings,
                 username = resolvedUsername,
                 userHandle = resolvedHandle,
-                photoUrl = resolvedPhoto,
-                isSignedIn = currentUser != null,
-                isGuestActive = hasGuestAccount && currentUser == null,
-                profileSyncError = profileSyncError,
+                hasCreatorAccount = hasCreatorAccount,
                 membershipTier = membershipTier,
                 projectCount = recentProjects.size,
                 favorites = favorites,
                 exports = exports,
                 onUpdateUsername = { newName ->
-                  if (cloudVm != null) {
-                    cloudVm.updateCloudSettings(username = newName)
-                  } else if (hasGuestAccount) {
+                  if (hasCreatorAccount) {
                     studioVm.updateGuestName(newName)
                   } else {
-                    studioVm.showBanner("Sign up with Google or create a Guest ID first.")
+                    studioVm.showBanner("Create a free account first.")
                   }
                 },
-                onRetryCloudProfileSync = {
-                  if (currentUser != null && cloudVm != null) {
-                    cloudVm.initializeProfile(
-                      username = currentUser.displayName ?: "Vexora Creator",
-                      photoUrl = currentUser.photoUrl?.toString(),
-                      language = prefs.languageCode,
-                      themeMode = if (prefs.darkMode) "DARK" else "LIGHT"
-                    )
-                  }
-                },
-                onActivateGuestId = { studioVm.activateGuestProfile() },
-                onClearGuestSession = { studioVm.clearGuestProfile() },
+                onCreateAccount = { creatorName -> studioVm.activateGuestProfile(creatorName) },
+                onResetAccount = { studioVm.clearGuestProfile() },
                 onOpenProjects = { activeTab = MainTab.PROJECTS },
                 onOpenSettings = { fullScreen = FullScreenDestination.SETTINGS },
-                onOpenProUpgrade = { fullScreen = FullScreenDestination.PRO_UPGRADE },
-                onSignOutClicked = {
-                  val cm = credentialManager
-                  if (cm != null) {
-                    signOutGoogle(
-                      credentialManager = cm,
-                      scope = scope,
-                      onSignOutComplete = {
-                        studioVm.showBanner("Signed out.")
-                      }
-                    )
-                  } else {
-                    runCatching { Firebase.auth.signOut() }
-                    studioVm.showBanner("Signed out.")
-                  }
-                }
+                onOpenProUpgrade = { fullScreen = FullScreenDestination.PRO_UPGRADE }
               )
             }
           }
