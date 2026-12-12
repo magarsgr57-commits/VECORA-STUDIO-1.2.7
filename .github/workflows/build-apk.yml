@@ -33,9 +33,46 @@ jobs:
 
       - name: Prepare CI build environment
         shell: bash
+        env:
+          GOOGLE_SERVICES_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
+          fi
+          if [ -n "$GOOGLE_SERVICES_SECRET" ]; then
+            printf '%s' "$GOOGLE_SERVICES_SECRET" > app/google-services.json
+          elif [ ! -f app/google-services.json ]; then
+            cat > app/google-services.json <<'EOF'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "vexora-studio-ci",
+              "storage_bucket": "vexora-studio-ci.firebasestorage.app"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.vexora.studio"
+                  }
+                },
+                "oauth_client": [
+                  {
+                    "client_id": "000000000000-ciplaceholder.apps.googleusercontent.com",
+                    "client_type": 3
+                  }
+                ],
+                "api_key": [
+                  {
+                    "current_key": "CI_PLACEHOLDER_KEY"
+                  }
+                ]
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
           fi
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
@@ -89,7 +126,9 @@ jobs:
 
             - Built cleanly via GitHub Actions (`./gradlew :app:testDebugUnitTest :app:assembleDebug`)
             - Hardware-aware export up to 1080p 90fps / 2K 60fps / 4K 40fps / 8K 30fps
-            - Multi-track Media3 video engine + Proxy preview for 3GB RAM devices
+            - Multi-track Media3 video engine + Pro AI Photo & Video Studio
           files: Vexora-Studio-v1.0-android.apk
+          fail_on_unmatched_files: true
+          make_latest: true
           draft: false
           prerelease: false

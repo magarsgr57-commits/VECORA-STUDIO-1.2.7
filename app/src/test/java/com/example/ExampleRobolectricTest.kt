@@ -32,4 +32,11 @@ class ExampleRobolectricTest {
     assertTrue(uhd4k >= hd90)
     assertTrue(uhd8k > uhd4k)
   }
+
+  @Test
+  fun `default web client id resolver works cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val clientId = com.example.auth.resolveDefaultWebClientId(context)
+    assertTrue(clientId == null || clientId.contains(".apps.googleusercontent.com"))
+  }
 }
