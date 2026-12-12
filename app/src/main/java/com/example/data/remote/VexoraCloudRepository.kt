@@ -106,6 +106,14 @@ class VexoraCloudRepository(
       val uid = requireUserId()
       val docRef = db.collection("users").document(uid)
       docPath = docRef.path
+      if (!docRef.get().await().exists()) {
+        ensureUserProfileExists(
+          username = username ?: auth.currentUser?.displayName ?: "Vexora Creator",
+          photoUrl = auth.currentUser?.photoUrl?.toString(),
+          language = language ?: "EN",
+          themeMode = themeMode ?: "DARK"
+        ).getOrThrow()
+      }
       val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
       username?.trim()?.takeIf { it.isNotEmpty() }?.let { updates["username"] = it.take(50) }
       language?.takeIf { it in listOf("EN", "NE") }?.let { updates["language"] = it }

@@ -74,6 +74,9 @@ jobs:
           }
           EOF
           fi
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -104,30 +107,30 @@ jobs:
             echo "Expected APK not found at $APK_PATH"
             exit 1
           fi
-          cp "$APK_PATH" Vexora-Studio-v1.0-android.apk
-          ls -lh Vexora-Studio-v1.0-android.apk
+          cp "$APK_PATH" "Vexora-Studio-v1.0.${{ github.run_number }}-android.apk"
+          ls -lh "Vexora-Studio-v1.0.${{ github.run_number }}-android.apk"
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Vexora-Studio-APK
-          path: Vexora-Studio-v1.0-android.apk
+          path: Vexora-Studio-v1.0.${{ github.run_number }}-android.apk
           retention-days: 90
 
       - name: Publish Downloadable APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Vexora Studio v1.0.0 (Android APK)
+          tag_name: v1.0.${{ github.run_number }}
+          name: Vexora Studio v1.0.${{ github.run_number }} (Android APK)
           body: |
-            ## Vexora Studio — Professional Android Video Editor
+            ## Vexora Studio v1.0.${{ github.run_number }} — Professional Android Video Editor
 
-            Download **`Vexora-Studio-v1.0-android.apk`** below and install it on Android 7.0+ (API 24–36).
+            Download **`Vexora-Studio-v1.0.${{ github.run_number }}-android.apk`** below and install it on Android 7.0+ (API 24–36).
 
+            - Auto-detectable inside the app via **Check for Updates**
+            - Signed with project keystore SHA-1 for Firebase & Google Sign-In
             - Built cleanly via GitHub Actions (`./gradlew :app:testDebugUnitTest :app:assembleDebug`)
-            - Hardware-aware export up to 1080p 90fps / 2K 60fps / 4K 40fps / 8K 30fps
-            - Multi-track Media3 video engine + Pro AI Photo & Video Studio
-          files: Vexora-Studio-v1.0-android.apk
+          files: Vexora-Studio-v1.0.${{ github.run_number }}-android.apk
           fail_on_unmatched_files: true
           make_latest: true
           draft: false

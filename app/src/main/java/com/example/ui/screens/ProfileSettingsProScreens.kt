@@ -38,10 +38,13 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -114,6 +117,9 @@ import com.example.ui.theme.VexoraPurple
 import com.example.ui.theme.VexoraPurpleBright
 import com.example.ui.theme.VexoraSuccess
 import com.example.ui.theme.VexoraWarning
+import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
 import java.io.File
 
 @Composable
@@ -123,11 +129,16 @@ fun ProfileScreen(
   userHandle: String,
   photoUrl: String?,
   isSignedIn: Boolean,
+  isGuestActive: Boolean,
+  profileSyncError: String?,
   membershipTier: MembershipTier,
   projectCount: Int,
   favorites: List<LocalFavoriteEntity>,
   exports: List<LocalExportEntity>,
   onUpdateUsername: (String) -> Unit,
+  onRetryCloudProfileSync: () -> Unit,
+  onActivateGuestId: () -> Unit,
+  onClearGuestSession: () -> Unit,
   onOpenProjects: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenProUpgrade: () -> Unit,
@@ -168,17 +179,21 @@ fun ProfileScreen(
           }
         }
 
-        if (isSignedIn) {
+        if (isSignedIn || isGuestActive) {
           Box(
             modifier = Modifier
               .size(92.dp)
               .clip(CircleShape)
               .border(2.5.dp, VexoraPrimaryBrush, CircleShape)
           ) {
-            val avatarModel: Any = photoUrl ?: R.drawable.img_creator_avatar_1797014468844
+            val avatarModel: Any = if (isSignedIn && photoUrl != null) {
+              photoUrl
+            } else {
+              R.drawable.img_creator_avatar_1797014468844
+            }
             AsyncImage(
               model = avatarModel,
-              contentDescription = if (photoUrl != null) "Profile Photo" else "Creator Avatar",
+              contentDescription = if (isSignedIn && photoUrl != null) "Profile Photo" else "Creator Avatar",
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize()
             )
@@ -194,12 +209,17 @@ fun ProfileScreen(
             }
           ) {
             Text(
-              text = username.ifBlank { "Vexora Creator" },
+              text = username.ifBlank { if (isSignedIn) "Vexora Creator" else "Guest Creator" },
               style = MaterialTheme.typography.headlineMedium,
               fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.width(6.dp))
-            Icon(Icons.Default.Verified, contentDescription = "Verified Creator", tint = VexoraElectricBlue, modifier = Modifier.size(18.dp))
+            Icon(
+              imageVector = if (isSignedIn) Icons.Default.Verified else Icons.Default.PersonAdd,
+              contentDescription = if (isSignedIn) "Verified Creator" else "Guest Creator",
+              tint = if (isSignedIn) VexoraElectricBlue else VexoraPurpleBright,
+              modifier = Modifier.size(18.dp)
+            )
           }
 
           Spacer(Modifier.height(4.dp))
@@ -218,6 +238,138 @@ fun ProfileScreen(
             )
             Spacer(Modifier.width(4.dp))
             Icon(Icons.Default.ContentCopy, contentDescription = "Copy User ID", modifier = Modifier.size(14.dp))
+          }
+
+          if (isSignedIn) {
+            Spacer(Modifier.height(4.dp))
+            if (profileSyncError != null) {
+              Surface(
+                color = Color(0xFF3F1D2B),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(top = 6.dp)
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                  Icon(Icons.Default.Warning, contentDescription = null, tint = VexoraWarning, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Text(
+                    text = "Account sync pending: $profileSyncError",
+                    color = Color(0xFFFCA5A5),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                  )
+                  TextButton(onClick = onRetryCloudProfileSync) {
+                    Text("Retry", color = VexoraElectricBlue)
+                  }
+                }
+              }
+            } else {
+              Surface(
+                color = VexoraSuccess.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(20.dp)
+              ) {
+                Text(
+                  text = "Google Cloud Account Active",
+                  color = VexoraSuccess,
+                  style = MaterialTheme.typography.labelSmall,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+              }
+            }
+          } else {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+              color = Color(0xFF141423),
+              shape = RoundedCornerShape(18.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, VexoraElectricBlue.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                .testTag("profile_upgrade_google_card")
+            ) {
+              Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(14.dp)
+              ) {
+                Text(
+                  text = "Guest ID Active • Upgrade with Google",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = Color.White,
+                  fontWeight = FontWeight.Bold
+                )
+                Text(
+                  text = "Sign up with Google to auto-create your cloud account, sync projects, and unlock Pro upgrades.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = Color.White.copy(alpha = 0.78f)
+                )
+                Button(
+                  onClick = {
+                    authError = null
+                    isSigningIn = true
+                    onGoogleSignInClicked(
+                      context = context,
+                      credentialManager = credentialManager,
+                      onAuthSuccess = {
+                        isSigningIn = false
+                      },
+                      onAuthError = { msg ->
+                        isSigningIn = false
+                        authError = msg
+                      },
+                      scope = scope,
+                      onAuthCancelled = {
+                        isSigningIn = false
+                      }
+                    )
+                  },
+                  enabled = !isSigningIn,
+                  shape = RoundedCornerShape(14.dp),
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White
+                  ),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .background(VexoraPrimaryBrush, RoundedCornerShape(14.dp))
+                    .testTag("profile_google_signup_button")
+                ) {
+                  if (isSigningIn) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(20.dp),
+                      color = Color.White,
+                      strokeWidth = 2.dp
+                    )
+                  } else {
+                    Icon(Icons.Default.AccountCircle, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                      text = strings.signInWithGoogle,
+                      style = MaterialTheme.typography.labelLarge,
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold
+                    )
+                  }
+                }
+                if (authError != null) {
+                  Surface(
+                    color = Color(0xFF3F1D2B),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Text(
+                      text = authError!!,
+                      color = Color(0xFFFCA5A5),
+                      style = MaterialTheme.typography.bodySmall,
+                      modifier = Modifier.padding(10.dp)
+                    )
+                  }
+                }
+              }
+            }
           }
         } else {
           Surface(
@@ -263,16 +415,11 @@ fun ProfileScreen(
               Spacer(Modifier.height(4.dp))
               Button(
                 onClick = {
-                  val cm = credentialManager
-                  if (cm == null) {
-                    authError = "Google Play Services / Credential Provider is unavailable on this device."
-                    return@Button
-                  }
                   authError = null
                   isSigningIn = true
                   onGoogleSignInClicked(
                     context = context,
-                    credentialManager = cm,
+                    credentialManager = credentialManager,
                     onAuthSuccess = {
                       isSigningIn = false
                     },
@@ -314,6 +461,25 @@ fun ProfileScreen(
                     fontWeight = FontWeight.Bold
                   )
                 }
+              }
+
+              OutlinedButton(
+                onClick = onActivateGuestId,
+                enabled = !isSigningIn,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("profile_guest_signup_button")
+              ) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null, tint = VexoraElectricBlue)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = strings.createGuestIdBtn,
+                  style = MaterialTheme.typography.titleSmall,
+                  color = Color.White,
+                  fontWeight = FontWeight.SemiBold
+                )
               }
 
               if (authError != null) {
@@ -428,6 +594,20 @@ fun ProfileScreen(
           Text(strings.signOut, color = VexoraError)
         }
       }
+    } else if (isGuestActive) {
+      item {
+        OutlinedButton(
+          onClick = onClearGuestSession,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .testTag("profile_clear_guest_button")
+        ) {
+          Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = VexoraError)
+          Spacer(Modifier.width(8.dp))
+          Text("Reset Guest ID Session", color = VexoraError)
+        }
+      }
     }
   }
 
@@ -505,7 +685,7 @@ fun ProfileScreen(
       onDismissRequest = { showAboutDialog = false },
       title = { Text("Vexora Studio") },
       text = {
-        Text("Version 1.0.0\nPackage: com.vexora.studio\nPowered by Android Media3 Transformer, ExoPlayer, OpenGL Effects, and Firebase.\n\nOriginal VEXORA branding & independently created presets.")
+        Text("Version ${AppUpdateManager.currentVersionName()}\nPackage: com.vexora.studio\nPowered by Android Media3 Transformer, ExoPlayer, OpenGL Effects, and Firebase.\n\nOriginal VEXORA branding & independently created presets.")
       },
       confirmButton = {
         TextButton(onClick = { showAboutDialog = false }) { Text("OK") }
@@ -548,6 +728,7 @@ private fun ProfileRowItem(icon: ImageVector, label: String, onClick: () -> Unit
 fun SettingsScreen(
   strings: AppStrings,
   prefs: UserPreferences,
+  appUpdateState: AppUpdateUiState,
   onSetLanguage: (String) -> Unit,
   onSetDarkMode: (Boolean) -> Unit,
   onSetDefaultQuality: (String) -> Unit,
@@ -555,6 +736,9 @@ fun SettingsScreen(
   onSetProxyMode: (Boolean) -> Unit,
   onSetHardwareAccel: (Boolean) -> Unit,
   onSetNotifications: (Boolean) -> Unit,
+  onCheckForUpdates: () -> Unit,
+  onInstallUpdate: (AppUpdateInfo) -> Unit,
+  onSetUpdateRepoSlug: (String) -> Unit,
   onRestorePurchases: () -> Unit,
   onBack: () -> Unit
 ) {
@@ -568,9 +752,43 @@ fun SettingsScreen(
 
   var cacheSizeBytes by remember { mutableStateOf(computeCacheBytes(context.cacheDir)) }
   var showPermissionsModal by remember { mutableStateOf(false) }
+  var showEditRepoDialog by remember { mutableStateOf(false) }
+  var repoSlugDraft by remember(prefs.updateRepoSlug) {
+    mutableStateOf(prefs.updateRepoSlug.ifBlank { AppUpdateManager.defaultRepoSlug() })
+  }
 
   if (showPermissionsModal) {
     StudioPermissionsDialog(onDismiss = { showPermissionsModal = false })
+  }
+
+  if (showEditRepoDialog) {
+    AlertDialog(
+      onDismissRequest = { showEditRepoDialog = false },
+      title = { Text("GitHub Update Repository") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Enter your GitHub repository slug (e.g. username/vexora-studio) to fetch new APK releases.",
+            style = MaterialTheme.typography.bodySmall
+          )
+          OutlinedTextField(
+            value = repoSlugDraft,
+            onValueChange = { repoSlugDraft = it },
+            singleLine = true,
+            label = { Text("owner/repo") }
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          onSetUpdateRepoSlug(repoSlugDraft)
+          showEditRepoDialog = false
+        }) { Text("Save & Check") }
+      },
+      dismissButton = {
+        TextButton(onClick = { showEditRepoDialog = false }) { Text("Cancel") }
+      }
+    )
   }
 
   Column(
@@ -749,6 +967,107 @@ fun SettingsScreen(
       }
 
       item {
+        val activeSlug = prefs.updateRepoSlug.ifBlank { AppUpdateManager.defaultRepoSlug() }
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, VexoraElectricBlue.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = VexoraElectricBlue)
+              Spacer(Modifier.width(10.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text("App Updates & Version", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  text = "Installed: v${AppUpdateManager.currentVersionName()} (Build ${AppUpdateManager.currentVersionCode()})",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              TextButton(onClick = {
+                repoSlugDraft = activeSlug
+                showEditRepoDialog = true
+              }) {
+                Text("Source")
+              }
+            }
+
+            Text(
+              text = "Release Source: ${activeSlug.ifBlank { "Not configured" }}",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            when (appUpdateState) {
+              AppUpdateUiState.Checking -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  Spacer(Modifier.width(8.dp))
+                  Text("Checking GitHub Releases for updates...", style = MaterialTheme.typography.bodyMedium)
+                }
+              }
+              is AppUpdateUiState.UpdateAvailable -> {
+                Surface(
+                  color = VexoraElectricBlue.copy(alpha = 0.14f),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(10.dp)) {
+                    Text(
+                      text = "New Version Available: v${appUpdateState.info.latestVersionName}",
+                      color = VexoraElectricBlue,
+                      fontWeight = FontWeight.Bold,
+                      style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(
+                      onClick = { onInstallUpdate(appUpdateState.info) },
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_install_update_button")
+                    ) {
+                      Text("Update Now (v${appUpdateState.info.latestVersionName})")
+                    }
+                  }
+                }
+              }
+              is AppUpdateUiState.UpToDate -> {
+                Text(
+                  text = "You are running the latest version (v${appUpdateState.currentVersion}).",
+                  color = VexoraSuccess,
+                  style = MaterialTheme.typography.bodyMedium
+                )
+              }
+              is AppUpdateUiState.Error -> {
+                Text(
+                  text = appUpdateState.message,
+                  color = VexoraWarning,
+                  style = MaterialTheme.typography.bodySmall
+                )
+              }
+              AppUpdateUiState.Idle -> {
+                Text(
+                  text = "Tap below to check if a newer APK release is available.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+
+            OutlinedButton(
+              onClick = onCheckForUpdates,
+              enabled = appUpdateState != AppUpdateUiState.Checking,
+              modifier = Modifier.testTag("settings_check_updates_button")
+            ) {
+              Text("Check for Updates")
+            }
+          }
+        }
+      }
+
+      item {
         Surface(
           color = MaterialTheme.colorScheme.surfaceVariant,
           shape = RoundedCornerShape(14.dp),
@@ -761,7 +1080,7 @@ fun SettingsScreen(
               Text("Privacy & Account Security", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-              "Zero storage permissions required. All user projects & purchase tokens are strictly isolated by Google Auth UID.",
+              "Zero storage permissions required. Google-signed-in cloud data is strictly isolated by Auth UID; Guest IDs store edits locally on device.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -953,19 +1272,14 @@ fun ProUpgradeScreen(
               VexoraGradientButton(
                 text = "Sign Up / Sign In with Google to Subscribe",
                 onClick = {
-                  val cm = credentialManager
-                  if (cm == null) {
-                    authError = "Google Play Services / Credential Provider unavailable on this device."
-                  } else {
-                    authError = null
-                    onGoogleSignInClicked(
-                      context = context,
-                      credentialManager = cm,
-                      onAuthSuccess = {},
-                      onAuthError = { authError = it },
-                      scope = scope
-                    )
-                  }
+                  authError = null
+                  onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = credentialManager,
+                    onAuthSuccess = {},
+                    onAuthError = { authError = it },
+                    scope = scope
+                  )
                 }
               )
             } else {

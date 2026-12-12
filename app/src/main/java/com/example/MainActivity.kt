@@ -72,6 +72,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.auth.attemptAutoSignIn
 import com.example.auth.configureAppCheck
 import com.example.auth.signOutGoogle
 import com.example.data.i18n.AppLanguage
@@ -100,6 +101,9 @@ import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.theme.VexoraElectricBlue
 import com.example.ui.theme.VexoraPurple
 import com.example.ui.theme.VexoraTheme
+import com.example.update.AppUpdateAvailableDialog
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
 import com.example.viewmodel.CloudSessionViewModel
 import com.example.viewmodel.EditorToolTab
 import com.example.viewmodel.GeminiAssistantViewModel
@@ -250,6 +254,8 @@ private fun VexoraStudioShell(
 
   val cloudProfileState = cloudVm?.profileState?.collectAsStateWithLifecycle()?.value
   val cloudProfile = (cloudProfileState as? UiState.Success)?.data
+  val profileInitState = cloudVm?.profileInitState?.collectAsStateWithLifecycle()?.value
+  val profileSyncError = (profileInitState as? UiState.Error)?.message
   val membershipTier = if (cloudVm != null) {
     cloudVm.membershipTier.collectAsStateWithLifecycle().value
   } else {
@@ -266,6 +272,24 @@ private fun VexoraStudioShell(
   val favorites by studioVm.localFavorites.collectAsStateWithLifecycle()
   val exports by studioVm.localExports.collectAsStateWithLifecycle()
   val banner by studioVm.statusBanner.collectAsStateWithLifecycle()
+  val appUpdateState by studioVm.appUpdateState.collectAsStateWithLifecycle()
+
+  var autoSignInAttempted by rememberSaveable { mutableStateOf(false) }
+  var dismissedUpdateTag by rememberSaveable { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(Unit) {
+    if (currentUser == null && !autoSignInAttempted && credentialManager != null) {
+      autoSignInAttempted = true
+      attemptAutoSignIn(
+        context = context,
+        credentialManager = credentialManager,
+        onAuthSuccess = {},
+        onUnauthenticated = {},
+        scope = scope
+      )
+    }
+    studioVm.checkForAppUpdates(silent = true)
+  }
 
   var activeTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
   var fullScreen by rememberSaveable { mutableStateOf(FullScreenDestination.NONE) }
@@ -298,12 +322,33 @@ private fun VexoraStudioShell(
     }
   }
 
-  fun requireGoogleAccountInProfile(): Boolean {
-    if (currentUser != null) return true
+  val hasGuestAccount = !prefs.guestId.isNullOrBlank()
+  val hasCreatorAccount = currentUser != null || hasGuestAccount
+
+  val availableUpdate = appUpdateState as? AppUpdateUiState.UpdateAvailable
+  if (availableUpdate != null &&
+    dismissedUpdateTag != availableUpdate.info.tagName &&
+    fullScreen == FullScreenDestination.NONE
+  ) {
+    AppUpdateAvailableDialog(
+      info = availableUpdate.info,
+      currentVersion = AppUpdateManager.currentVersionName(),
+      onUpdateNow = {
+        dismissedUpdateTag = availableUpdate.info.tagName
+        AppUpdateManager.launchUpdateInstall(context, availableUpdate.info)
+      },
+      onDismiss = {
+        dismissedUpdateTag = availableUpdate.info.tagName
+      }
+    )
+  }
+
+  fun requireAccountInProfile(): Boolean {
+    if (hasCreatorAccount) return true
     fullScreen = FullScreenDestination.NONE
     activeTab = MainTab.PROFILE
     scope.launch {
-      snackbarHostState.showSnackbar("Local guest accounts are disabled. Sign up with Google in Profile first.")
+      snackbarHostState.showSnackbar("Sign up with Google or create a Guest ID in Profile first.")
     }
     return false
   }
@@ -311,7 +356,7 @@ private fun VexoraStudioShell(
   val newProjectPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 15)
   ) { uris: List<Uri> ->
-    if (uris.isNotEmpty() && requireGoogleAccountInProfile()) {
+    if (uris.isNotEmpty() && requireAccountInProfile()) {
       studioVm.createNewProject(
         context = context,
         title = "Vexora Edit ${recentProjects.size + 1}",
@@ -324,7 +369,7 @@ private fun VexoraStudioShell(
   }
 
   fun startProjectWithMedia(uris: List<Uri>, template: TemplateCatalogItem?) {
-    if (!requireGoogleAccountInProfile()) return
+    if (!requireAccountInProfile()) return
     studioVm.createNewProject(
       context = context,
       title = template?.title ?: "Vexora Edit ${recentProjects.size + 1}",
@@ -337,9 +382,11 @@ private fun VexoraStudioShell(
 
   val resolvedUsername = cloudProfile?.username
     ?: currentUser?.displayName
+    ?: prefs.guestName
     ?: ""
   val resolvedHandle = cloudProfile?.vexoraHandle
     ?: uid?.let { "Vexora_${it.takeLast(4).uppercase()}" }
+    ?: prefs.guestId
     ?: ""
   val resolvedPhoto = cloudProfile?.photoUrl ?: currentUser?.photoUrl?.toString()
 
@@ -427,6 +474,7 @@ private fun VexoraStudioShell(
       SettingsScreen(
         strings = strings,
         prefs = prefs,
+        appUpdateState = appUpdateState,
         onSetLanguage = { code ->
           studioVm.setLanguage(code)
           cloudVm?.updateCloudSettings(language = code)
@@ -446,6 +494,9 @@ private fun VexoraStudioShell(
         onSetProxyMode = { studioVm.setProxyMode(it) },
         onSetHardwareAccel = { studioVm.setHardwareAccel(it) },
         onSetNotifications = { studioVm.setNotifications(it) },
+        onCheckForUpdates = { studioVm.checkForAppUpdates(silent = false) },
+        onInstallUpdate = { info -> AppUpdateManager.launchUpdateInstall(context, info) },
+        onSetUpdateRepoSlug = { slug -> studioVm.setUpdateRepoSlug(slug) },
         onRestorePurchases = { fullScreen = FullScreenDestination.PRO_UPGRADE },
         onBack = { fullScreen = FullScreenDestination.NONE }
       )
@@ -485,21 +536,24 @@ private fun VexoraStudioShell(
               MainTab.HOME -> HomeDashboardScreen(
                 strings = strings,
                 username = resolvedUsername,
-                isSignedIn = currentUser != null,
+                hasCreatorAccount = hasCreatorAccount,
                 membershipTier = membershipTier,
-                recentProjects = if (currentUser != null) recentProjects else emptyList(),
-                recoveryProjectId = if (currentUser != null) prefs.autoSaveRecoveryProjectId else null,
-                onRequireProfileSignUp = { requireGoogleAccountInProfile() },
+                recentProjects = if (hasCreatorAccount) recentProjects else emptyList(),
+                recoveryProjectId = if (hasCreatorAccount) prefs.autoSaveRecoveryProjectId else null,
+                appUpdateState = appUpdateState,
+                onInstallUpdate = { info -> AppUpdateManager.launchUpdateInstall(context, info) },
+                onOpenAppUpdates = { fullScreen = FullScreenDestination.SETTINGS },
+                onRequireProfileSignUp = { requireAccountInProfile() },
                 onStartNewProjectWithMedia = { uris, tpl -> startProjectWithMedia(uris, tpl) },
                 onOpenProject = { id ->
-                  if (requireGoogleAccountInProfile()) {
+                  if (requireAccountInProfile()) {
                     studioVm.openLocalProject(id)
                     fullScreen = FullScreenDestination.EDITOR
                   }
                 },
                 onDeleteProject = { studioVm.deleteProject(it) },
                 onQuickOpenEditorTab = { toolTab: EditorToolTab ->
-                  if (requireGoogleAccountInProfile()) {
+                  if (requireAccountInProfile()) {
                     studioVm.setActiveToolTab(toolTab)
                     fullScreen = FullScreenDestination.EDITOR
                   }
@@ -509,25 +563,25 @@ private fun VexoraStudioShell(
                 onOpenSettings = { fullScreen = FullScreenDestination.SETTINGS },
                 onOpenProUpgrade = { fullScreen = FullScreenDestination.PRO_UPGRADE },
                 onOpenGeminiAssistant = {
-                  if (requireGoogleAccountInProfile()) {
+                  if (requireAccountInProfile()) {
                     fullScreen = FullScreenDestination.GEMINI_ASSISTANT
                   }
                 }
               )
               MainTab.TEMPLATES -> TemplatesScreen(
-                isSignedIn = currentUser != null,
+                hasCreatorAccount = hasCreatorAccount,
                 membershipTier = membershipTier,
-                onRequireProfileSignUp = { requireGoogleAccountInProfile() },
+                onRequireProfileSignUp = { requireAccountInProfile() },
                 onUseTemplate = { uris, tpl -> startProjectWithMedia(uris, tpl) },
                 onOpenProUpgrade = { fullScreen = FullScreenDestination.PRO_UPGRADE }
               )
               MainTab.PROJECTS -> ProjectsLibraryScreen(
                 strings = strings,
-                isSignedIn = currentUser != null,
-                projects = if (currentUser != null) recentProjects else emptyList(),
-                onRequireProfileSignUp = { requireGoogleAccountInProfile() },
+                hasCreatorAccount = hasCreatorAccount,
+                projects = if (hasCreatorAccount) recentProjects else emptyList(),
+                onRequireProfileSignUp = { requireAccountInProfile() },
                 onOpenProject = { id ->
-                  if (requireGoogleAccountInProfile()) {
+                  if (requireAccountInProfile()) {
                     studioVm.openLocalProject(id)
                     fullScreen = FullScreenDestination.EDITOR
                   }
@@ -541,14 +595,33 @@ private fun VexoraStudioShell(
                 userHandle = resolvedHandle,
                 photoUrl = resolvedPhoto,
                 isSignedIn = currentUser != null,
+                isGuestActive = hasGuestAccount && currentUser == null,
+                profileSyncError = profileSyncError,
                 membershipTier = membershipTier,
                 projectCount = recentProjects.size,
                 favorites = favorites,
                 exports = exports,
                 onUpdateUsername = { newName ->
-                  cloudVm?.updateCloudSettings(username = newName)
-                    ?: studioVm.showBanner("Sign up with Google in Profile to edit username.")
+                  if (cloudVm != null) {
+                    cloudVm.updateCloudSettings(username = newName)
+                  } else if (hasGuestAccount) {
+                    studioVm.updateGuestName(newName)
+                  } else {
+                    studioVm.showBanner("Sign up with Google or create a Guest ID first.")
+                  }
                 },
+                onRetryCloudProfileSync = {
+                  if (currentUser != null && cloudVm != null) {
+                    cloudVm.initializeProfile(
+                      username = currentUser.displayName ?: "Vexora Creator",
+                      photoUrl = currentUser.photoUrl?.toString(),
+                      language = prefs.languageCode,
+                      themeMode = if (prefs.darkMode) "DARK" else "LIGHT"
+                    )
+                  }
+                },
+                onActivateGuestId = { studioVm.activateGuestProfile() },
+                onClearGuestSession = { studioVm.clearGuestProfile() },
                 onOpenProjects = { activeTab = MainTab.PROJECTS },
                 onOpenSettings = { fullScreen = FullScreenDestination.SETTINGS },
                 onOpenProUpgrade = { fullScreen = FullScreenDestination.PRO_UPGRADE },
@@ -589,7 +662,7 @@ private fun VexoraStudioShell(
                   .clip(RoundedCornerShape(14.dp))
                   .background(VexoraPrimaryBrush)
                   .clickable {
-                    if (requireGoogleAccountInProfile()) {
+                    if (requireAccountInProfile()) {
                       newProjectPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                       )
@@ -643,7 +716,7 @@ private fun VexoraStudioShell(
                 activeTab = activeTab,
                 onSelectTab = { activeTab = it },
                 onCreateNewClick = {
-                  if (requireGoogleAccountInProfile()) {
+                  if (requireAccountInProfile()) {
                     newProjectPicker.launch(
                       PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                     )

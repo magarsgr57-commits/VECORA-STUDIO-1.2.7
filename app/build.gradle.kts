@@ -14,12 +14,16 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    val ciGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").trim().replace("\"", "")
+
     applicationId = "com.vexora.studio"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = ciBuildNumber
+    versionName = "1.0.$ciBuildNumber"
 
+    buildConfigField("String", "GITHUB_REPOSITORY", "\"$ciGithubRepo\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

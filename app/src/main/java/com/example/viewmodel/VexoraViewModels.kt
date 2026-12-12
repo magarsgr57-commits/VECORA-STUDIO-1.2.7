@@ -37,6 +37,8 @@ import com.example.model.VfxCatalogItem
 import com.example.model.VfxLayerItem
 import com.example.model.VideoClip
 import com.example.model.VideoProject
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -116,9 +118,17 @@ class CloudSessionViewModel(
       }
   }
 
+  private val _profileInitState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
+  val profileInitState: StateFlow<UiState<Unit>> = _profileInitState.asStateFlow()
+
   fun initializeProfile(username: String, photoUrl: String?, language: String, themeMode: String) {
     viewModelScope.launch {
-      cloudRepo.ensureUserProfileExists(username, photoUrl, language, themeMode)
+      _profileInitState.value = UiState.Loading
+      val res = cloudRepo.ensureUserProfileExists(username, photoUrl, language, themeMode)
+      _profileInitState.value = res.fold(
+        onSuccess = { UiState.Success(Unit) },
+        onFailure = { UiState.Error(it.localizedMessage ?: "Failed to sync account profile") }
+      )
     }
   }
 
@@ -200,6 +210,9 @@ class StudioViewModel(
 
   private val _statusBanner = MutableStateFlow<String?>(null)
   val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+  private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+  val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
 
   private val undoStack = ArrayDeque<VideoProject>()
   private val redoStack = ArrayDeque<VideoProject>()
@@ -906,6 +919,56 @@ class StudioViewModel(
   fun setHardwareAccel(enabled: Boolean) = viewModelScope.launch { prefsStore.setHardwareAccel(enabled) }
   fun setNotifications(enabled: Boolean) = viewModelScope.launch { prefsStore.setNotificationsEnabled(enabled) }
   fun markPermissionsPromptShown() = viewModelScope.launch { prefsStore.setPermissionsPromptShown(true) }
+
+  fun activateGuestProfile() {
+    viewModelScope.launch {
+      val guestId = prefsStore.activateOrGetGuestProfile("Guest Creator")
+      _statusBanner.value = "Guest Account Ready: $guestId"
+    }
+  }
+
+  fun updateGuestName(name: String) {
+    viewModelScope.launch {
+      prefsStore.updateGuestName(name)
+      _statusBanner.value = "Updated guest display name"
+    }
+  }
+
+  fun clearGuestProfile() {
+    viewModelScope.launch {
+      prefsStore.clearGuestProfile()
+      _statusBanner.value = "Guest session cleared."
+    }
+  }
+
+  fun setUpdateRepoSlug(slug: String) {
+    viewModelScope.launch {
+      prefsStore.setUpdateRepoSlug(slug)
+      checkForAppUpdates(repoSlugOverride = slug, silent = false)
+    }
+  }
+
+  fun checkForAppUpdates(repoSlugOverride: String? = null, silent: Boolean = false) {
+    val slug = (repoSlugOverride ?: preferences.value.updateRepoSlug)
+      .ifBlank { AppUpdateManager.defaultRepoSlug() }
+    if (slug.isBlank()) {
+      if (!silent) {
+        _appUpdateState.value = AppUpdateUiState.Error(
+          "No GitHub repository linked yet. Enter owner/repo in Settings -> App Updates."
+        )
+      }
+      return
+    }
+    viewModelScope.launch {
+      if (!silent) {
+        _appUpdateState.value = AppUpdateUiState.Checking
+      }
+      val result = AppUpdateManager.checkForUpdate(repoSlug = slug)
+      if (!silent || result is AppUpdateUiState.UpdateAvailable) {
+        _appUpdateState.value = result
+      }
+    }
+  }
 
   fun isGateUnlocked(gate: PlanGate, tier: MembershipTier): Boolean = when (gate) {
     PlanGate.FREE -> true

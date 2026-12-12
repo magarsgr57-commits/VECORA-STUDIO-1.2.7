@@ -47,8 +47,10 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -89,6 +91,8 @@ import com.example.ui.components.formatTimecode
 import com.example.ui.theme.VexoraElectricBlue
 import com.example.ui.theme.VexoraPurple
 import com.example.ui.theme.VexoraPurpleBright
+import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateUiState
 import com.example.viewmodel.EditorToolTab
 import java.io.File
 
@@ -103,10 +107,13 @@ private data class QuickToolAction(
 fun HomeDashboardScreen(
   strings: AppStrings,
   username: String,
-  isSignedIn: Boolean,
+  hasCreatorAccount: Boolean,
   membershipTier: MembershipTier,
   recentProjects: List<LocalProjectEntity>,
   recoveryProjectId: String?,
+  appUpdateState: AppUpdateUiState,
+  onInstallUpdate: (AppUpdateInfo) -> Unit,
+  onOpenAppUpdates: () -> Unit,
   onRequireProfileSignUp: () -> Unit,
   onStartNewProjectWithMedia: (List<Uri>, TemplateCatalogItem?) -> Unit,
   onOpenProject: (String) -> Unit,
@@ -160,7 +167,7 @@ fun HomeDashboardScreen(
     }
   }
 
-  val quickTools = remember(context, isSignedIn) {
+  val quickTools = remember(context, hasCreatorAccount) {
     listOf(
       QuickToolAction("Beat Sync", Icons.Default.ContentCut, VexoraElectricBlue) {
         onQuickOpenEditorTab(EditorToolTab.AUDIO)
@@ -184,7 +191,7 @@ fun HomeDashboardScreen(
         onQuickOpenEditorTab(EditorToolTab.AUDIO)
       },
       QuickToolAction("Camera", Icons.Default.Videocam, Color(0xFF00D4FF)) {
-        if (!isSignedIn) {
+        if (!hasCreatorAccount) {
           onRequireProfileSignUp()
         } else {
           val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -244,7 +251,50 @@ fun HomeDashboardScreen(
       }
     }
 
-    if (!isSignedIn) {
+    if (appUpdateState is AppUpdateUiState.UpdateAvailable) {
+      val info = appUpdateState.info
+      item {
+        Surface(
+          color = Color(0xFF112238),
+          shape = RoundedCornerShape(16.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, VexoraElectricBlue.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .clickable { onOpenAppUpdates() }
+            .testTag("home_update_banner")
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(14.dp)
+          ) {
+            Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = VexoraElectricBlue)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "New App Update • v${info.latestVersionName}",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+              )
+              Text(
+                text = "Tap Update Now to install the latest release.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.8f)
+              )
+            }
+            Button(
+              onClick = { onInstallUpdate(info) },
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("home_update_now_button")
+            ) {
+              Text("Update")
+            }
+          }
+        }
+      }
+    }
+
+    if (!hasCreatorAccount) {
       item {
         Surface(
           color = Color(0xFF1A142D),
@@ -269,7 +319,7 @@ fun HomeDashboardScreen(
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = "Tap here to sign up with Google in Profile (local guest mode disabled).",
+                text = "Tap here to sign up with Google or auto-create a Guest ID in Profile.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.8f)
               )
@@ -300,7 +350,7 @@ fun HomeDashboardScreen(
     }
 
     // Crash Recovery Banner if active draft exists
-    if (isSignedIn && recoveryProjectId != null && recentProjects.any { it.id == recoveryProjectId }) {
+    if (hasCreatorAccount && recoveryProjectId != null && recentProjects.any { it.id == recoveryProjectId }) {
       val draft = recentProjects.first { it.id == recoveryProjectId }
       item {
         Surface(
@@ -341,7 +391,7 @@ fun HomeDashboardScreen(
           .clip(RoundedCornerShape(22.dp))
           .background(VexoraPrimaryBrush)
           .clickable {
-            if (!isSignedIn) {
+            if (!hasCreatorAccount) {
               onRequireProfileSignUp()
             } else {
               pendingTemplate = null
@@ -625,7 +675,7 @@ fun ProjectThumbnailCard(
 
 @Composable
 fun TemplatesScreen(
-  isSignedIn: Boolean,
+  hasCreatorAccount: Boolean,
   membershipTier: MembershipTier,
   onRequireProfileSignUp: () -> Unit,
   onUseTemplate: (List<Uri>, TemplateCatalogItem) -> Unit,
@@ -669,7 +719,7 @@ fun TemplatesScreen(
           modifier = Modifier
             .border(1.dp, Color(tpl.accentHex).copy(alpha = 0.45f), RoundedCornerShape(18.dp))
             .clickable {
-              if (!isSignedIn) {
+              if (!hasCreatorAccount) {
                 onRequireProfileSignUp()
               } else if (!unlocked) {
                 onOpenProUpgrade()
@@ -720,7 +770,7 @@ fun TemplatesScreen(
 @Composable
 fun ProjectsLibraryScreen(
   strings: AppStrings,
-  isSignedIn: Boolean,
+  hasCreatorAccount: Boolean,
   projects: List<LocalProjectEntity>,
   onRequireProfileSignUp: () -> Unit,
   onOpenProject: (String) -> Unit,
@@ -748,7 +798,7 @@ fun ProjectsLibraryScreen(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
           .clickable {
-            if (!isSignedIn) {
+            if (!hasCreatorAccount) {
               onRequireProfileSignUp()
             } else {
               picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
@@ -769,7 +819,7 @@ fun ProjectsLibraryScreen(
 
     Spacer(Modifier.height(14.dp))
 
-    if (!isSignedIn) {
+    if (!hasCreatorAccount) {
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(18.dp),

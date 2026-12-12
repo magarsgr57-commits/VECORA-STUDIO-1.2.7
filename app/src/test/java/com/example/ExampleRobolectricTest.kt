@@ -39,4 +39,22 @@ class ExampleRobolectricTest {
     val clientId = com.example.auth.resolveDefaultWebClientId(context)
     assertTrue(clientId == null || clientId.contains(".apps.googleusercontent.com"))
   }
+
+  @Test
+  fun `app update version comparison detects newer versions accurately`() {
+    assertTrue(com.example.update.AppUpdateManager.compareVersions("v1.0.5", "1.0.1") > 0)
+    assertTrue(com.example.update.AppUpdateManager.compareVersions("1.1.0", "1.0.99") > 0)
+    assertEquals(0, com.example.update.AppUpdateManager.compareVersions("v1.0.3", "1.0.3"))
+    assertTrue(com.example.update.AppUpdateManager.compareVersions("1.0.2", "1.0.5") < 0)
+  }
+
+  @Test
+  fun `auto guest id generates VEX-G handle cleanly`() = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = com.example.data.local.UserPreferencesStore(context)
+    store.clearGuestProfile()
+    val guestId = store.activateOrGetGuestProfile()
+    assertTrue(guestId.startsWith("VEX-G"))
+    assertEquals(guestId, store.activateOrGetGuestProfile())
+  }
 }
